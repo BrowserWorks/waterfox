@@ -1,0 +1,10 @@
+[DEFAULT]
+firefox-appdir = "browser"
+
+["test_engine_compatibility.js"]
+
+["test_list_fetch_limits.js"]
+
+["test_list_resolution.js"]
+
+["test_list_write_serialization.js"]
