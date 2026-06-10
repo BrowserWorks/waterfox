@@ -14,7 +14,7 @@ The service also observes `http-on-examine-response` (plus the cached and merged
 
 ### Cosmetic filters and scriptlets
 
-The service queries the engine for cosmetic resources for a URL.
+The child actor asks the parent for cosmetic resources for the current URL, the parent queries the service, and the child applies hide selectors, procedural cosmetic filters, and generic hide updates. Scriptlets are injected into the page's main world when present.
 
 ## Filter sources and My Filters
 
