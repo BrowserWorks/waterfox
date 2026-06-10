@@ -1,0 +1,6 @@
+[DEFAULT]
+firefox-appdir = "browser"
+support-files = ["head.js"]
+
+["browser_early_scriptlet_injection.js"]
+support-files = ["file_early_scriptlet_injection.html", "file_native_blocker.sjs"]
