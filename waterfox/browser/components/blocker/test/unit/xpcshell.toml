@@ -1,6 +1,8 @@
 [DEFAULT]
 firefox-appdir = "browser"
 
+["test_blocked_page_validation.js"]
+
 ["test_engine_compatibility.js"]
 
 ["test_list_fetch_limits.js"]
