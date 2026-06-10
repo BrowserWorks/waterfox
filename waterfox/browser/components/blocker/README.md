@@ -6,7 +6,7 @@ I use this as a working reference when reading or changing blocker code. The eng
 
 ### Network requests
 
-`WaterfoxBlockerService` observes `http-on-modify-request`, normalises the request context, and calls `checkRequestDetailed(...)` on `nsIWaterfoxBlockerEngine`. XPCOM forwards through the C++ `ContentClassifierEngine` into the Rust FFI and `adblock-rs`. The service cancels matching non-document requests unless an exception applies.
+`WaterfoxBlockerService` observes `http-on-modify-request`, normalises the request context, and calls `checkRequestDetailed(...)` on `nsIWaterfoxBlockerEngine`. XPCOM forwards through the C++ `ContentClassifierEngine` into the Rust FFI and `adblock-rs`. If the request matches and there's no exception, non-document resources are cancelled and top-level documents are redirected to `blockedPage.xhtml`. Clicking "Load anyway" goes through the `WaterfoxBlockedPage` actor, which records a session-scoped `waterfox-blocker` permission in `nsIPermissionManager` and then navigates to the original URL; subsequent loads from the same host bypass the engine until the browser is closed.
 
 ### CSP rules
 
