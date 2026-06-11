@@ -8,7 +8,9 @@ Reference notes for reading or changing blocker code. The engine is Brave's `adb
 
 `WaterfoxBlockerService` observes `http-on-modify-request`, normalises the request context, and calls `checkRequestDetailed(...)` on `nsIWaterfoxBlockerEngine`. XPCOM forwards through the C++ `ContentClassifierEngine` into the Rust FFI and `adblock-rs`.
 
-If the request matches and there is no exception, resources that are not documents are cancelled and documents loaded at the top level are redirected to `blockedPage.xhtml`. Clicking "Load anyway" goes through the `WaterfoxBlockedPage` actor, records a `waterfox-blocker` permission for the session, and navigates to the original URL. Later loads from the same host bypass the engine until the browser is closed.
+If the request matches and there is no exception, resources that are not documents are cancelled and documents loaded at the top level are redirected to `blockedPage.xhtml`. Clicking "Load anyway" goes through the `WaterfoxBlockedPage` actor, records a permission for the session in `nsIPermissionManager`, and navigates to the original URL.
+
+Normal windows use `waterfox-blocker`, private windows use `waterfox-blocker-pb`, and the private permission type is cleared when the last private context exits. Permanent user exceptions remain normal `waterfox-blocker` permissions: a site permanently allowed in normal browsing is still blocked in private windows, where it can be allowed again from the panel in the private window for that session.
 
 ### CSP rules
 
@@ -24,11 +26,27 @@ The engine is built from three sources.
 
 Catalog lists are resolved from `assets/list_catalog.json`. Stored profile copies take precedence, and each missing bundled catalog list is filled from `assets/filters/` before the initial engine is created. Remote updates run after that local baseline is active and replace the engine atomically.
 
-Custom filter list URLs live in `waterfox.blocker.filterListUrls`, which must use HTTPS. They are fetched into the profile list cache after local initialization and refresh through the same path as catalog lists.
+Custom filter list URLs come from the Custom Filter Lists dialog and live in `waterfox.blocker.filterListUrls`, which must use HTTPS. They are fetched into the profile list cache after local initialization and refresh through the same path as catalog lists.
 
-My Filters reads from profile text at `ProfD/waterfox-blocker/custom-filters.txt`, using standard uBlock Origin static filter syntax. It supports the same engine features as list filters: network rules, exceptions, cosmetic filters, procedural cosmetics, scriptlets, and CSP rules where `adblock-rs` supports them. My Filters is part of the engine cache hash, so editing it invalidates and rebuilds the serialised engine cache.
+My Filters reads from profile text at `ProfD/waterfox-blocker/custom-filters.txt`, using standard uBlock Origin static filter syntax. It supports the same engine features as list filters: network rules, exceptions, cosmetic filters, procedural cosmetics, scriptlets, and CSP rules where `adblock-rs` supports them. My Filters is part of the engine cache hash, so editing it invalidates and rebuilds the serialised engine cache. Import/export uses plain `.txt` files; the downloaded list cache and generated bundled assets are not included.
 
 My Filters is deliberately separate from uBlock Origin's dynamic "My rules". Dynamic allow/block/noop rules are not parsed by `adblock-rs` and are out of scope here.
+
+### Domain options
+
+`$to=` restricts a rule or exception to destination domains, including their subdomains. Prefix a domain with `~` to exclude it. For example, `/ad.js$script,to=ads.example|~static.ads.example` blocks matching scripts on `ads.example` and its subdomains except `static.ads.example` and its descendants. `$from=` (also called `$domain=`) restricts the source and can be combined with `$to=`.
+
+Waterfox uses Gecko’s public suffix list for `$to=`. When a rule lists both a public suffix and a specific destination, only the specific destination is used: `$to=co.uk|example.co.uk` does not match `other.co.uk`.
+
+## Engine caches
+
+`adblock-rs` v0.14.0 uses DAT v11. Cache filenames include the application build ID. If the cache is missing, corrupt or in an older format, Waterfox rebuilds the engine from local filter text and writes a new cache.
+
+DAT v11 stores the crate version and aligns the rule data to eight bytes. The loader checks SeaHash and skips FlatBuffer verification only when the crate version matches. It still verifies the FlatBuffer for compatible caches from other versions.
+
+Redirect and scriptlet resources load separately. When only the resources change, `cloneRules()` serializes the rules in Rust and transfers the buffer to a new engine without a round trip through JavaScript. The old engine stays active until its replacement has loaded the new resources.
+
+Load only caches Waterfox serialized, from memory or the local profile. SeaHash detects accidental corruption but does not authenticate the file. Never load downloaded or otherwise untrusted binary engines.
 
 ## Scriptlet bundling
 
