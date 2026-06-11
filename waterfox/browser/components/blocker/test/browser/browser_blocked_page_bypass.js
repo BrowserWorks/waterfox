@@ -109,3 +109,76 @@ add_task(async function test_forged_blocked_page_does_not_grant() {
     blocker.removeSiteException("example.com");
   }
 });
+
+async function withPrivatePage(task) {
+  const win = await BrowserTestUtils.openNewBrowserWindow({ private: true });
+  try {
+    await BrowserTestUtils.withNewTab(
+      { gBrowser: win.gBrowser, url: PAGE },
+      browser => task(win, browser)
+    );
+  } finally {
+    const exited = TestUtils.topicObserved("last-pb-context-exited");
+    await BrowserTestUtils.closeWindow(win);
+    await exited;
+  }
+}
+
+add_task(async function test_private_panel_exception_lifetime() {
+  const url = `${SCHEDULING_URL}?case=document&token=panel-${Date.now()}`;
+  publishNativeRules([`|${url}|$xmlhttprequest,method=GET,important`]);
+  blocker.addSiteException("example.net");
+  try {
+    await BrowserTestUtils.withNewTab(PAGE, async normal => {
+      await withPrivatePage(async (win, browser) => {
+        Assert.ok(
+          !(await contentFetch(browser, url)).success,
+          "Initially blocked in private browsing"
+        );
+        const doc = win.document;
+        const panel = doc.getElementById("waterfox-blocker-panel");
+        const shown = BrowserTestUtils.waitForEvent(panel, "popupshown");
+        EventUtils.synthesizeMouseAtCenter(
+          doc.getElementById("waterfox-blocker-toolbar-button"),
+          {},
+          win
+        );
+        await shown;
+        const toggle = doc.getElementById("waterfox-blocker-panel-site-toggle");
+        const loaded = BrowserTestUtils.browserLoaded(browser, false, PAGE);
+        await toggle.updateComplete;
+        EventUtils.synthesizeMouseAtCenter(toggle.inputEl, {}, win);
+        await loaded;
+        Assert.ok(
+          (await contentFetch(browser, url)).success,
+          "The panel grant permits the private request"
+        );
+        Assert.ok(
+          !(await contentFetch(normal, url)).success,
+          "The same request remains blocked in normal browsing"
+        );
+      });
+      await withPrivatePage(async (_win, browser) => {
+        Assert.ok(
+          !(await contentFetch(browser, url)).success,
+          "A fresh private session has no grant"
+        );
+      });
+      Assert.equal(
+        await serverHits(url),
+        1,
+        "Only the allowed private request reached the server"
+      );
+      const permanentPage = PAGE.replace("example.org", "example.net");
+      await BrowserTestUtils.withNewTab(permanentPage, async browser => {
+        Assert.ok(
+          (await contentFetch(browser, url)).success,
+          "The existing normal permanent allowance still works"
+        );
+      });
+    });
+  } finally {
+    blocker.removeSiteException("example.net");
+    blocker.removeSiteException("example.org", { isPrivate: true });
+  }
+});
