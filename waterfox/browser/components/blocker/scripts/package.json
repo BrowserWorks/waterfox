@@ -1,0 +1,7 @@
+{
+  "name": "waterfox-blocker-assets",
+  "private": true,
+  "dependencies": {
+    "acorn": "8.18.0"
+  }
+}

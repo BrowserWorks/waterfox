@@ -5,6 +5,8 @@ firefox-appdir = "browser"
 
 ["test_engine_compatibility.js"]
 
+["test_engine_publication.js"]
+
 ["test_extension_detector.js"]
 
 ["test_list_fetch_limits.js"]
