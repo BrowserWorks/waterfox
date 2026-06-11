@@ -7,6 +7,9 @@ const { WaterfoxBlockerService: service } = ChromeUtils.importESModule(
 const { NetUtil } = ChromeUtils.importESModule(
   "resource://gre/modules/NetUtil.sys.mjs"
 );
+const { Resources } = ChromeUtils.importESModule(
+  "resource:///modules/internal/Resources.sys.mjs"
+);
 const ENABLED_PREF = "waterfox.blocker.enabled";
 const BROWSER_ID = 42;
 let browser;
@@ -120,4 +123,47 @@ add_task(async function test_native_pending_publication_and_unpublish() {
     Cr.NS_OK,
     "An unpublished rule cannot cancel a pending load"
   );
+});
+
+add_task(async function test_site_allowance_invalidates_deferred_redirect() {
+  const resources = await Resources.read();
+  const engine = publish("||ads.example^$script,redirect=noop.js", resources);
+  const before = service.getBlockedCount(BROWSER_ID);
+  const control = makeChannel();
+  await nativeChannelCheck(engine, control);
+  Services.obs.notifyObservers(control, "http-on-modify-request");
+  Assert.ok(
+    control.loadInfo.allowInsecureRedirectToDataURI,
+    "The current rule redirects"
+  );
+  Assert.equal(service.getBlockedCount(BROWSER_ID), before + 1);
+
+  const channel = makeChannel();
+  await nativeChannelCheck(engine, channel);
+  Assert.ok(
+    channel
+      .QueryInterface(Ci.nsIPropertyBag2)
+      .getPropertyAsACString("waterfox.adblocking.pendingRedirect"),
+    "A redirect is staged before the site allowance changes"
+  );
+  service.allowSiteForSession("publisher.example");
+  try {
+    Services.obs.notifyObservers(channel, "http-on-modify-request");
+    Assert.equal(
+      channel.status,
+      Cr.NS_OK,
+      "The newly allowed load is not cancelled"
+    );
+    Assert.ok(
+      !channel.loadInfo.allowInsecureRedirectToDataURI,
+      "The staged redirect is not applied"
+    );
+    Assert.equal(
+      service.getBlockedCount(BROWSER_ID),
+      before + 1,
+      "The allowed load is not counted"
+    );
+  } finally {
+    service.removeSiteException("publisher.example");
+  }
 });

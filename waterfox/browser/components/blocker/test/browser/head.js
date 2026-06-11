@@ -47,6 +47,7 @@ async function setupBlocker(extraPrefs = []) {
     set: [
       ["waterfox.blocker.enabled", true],
       ["waterfox.blocker.allowSearchPartnerAds", false],
+      ["waterfox.blocker.domainExceptions", "{}"],
       ...extraPrefs,
     ],
   });
