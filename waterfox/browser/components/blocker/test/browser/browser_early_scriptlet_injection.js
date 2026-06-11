@@ -4,6 +4,8 @@
 const TEST_URL = `https://example.com${FIXTURE_DIRECTORY}file_early_scriptlet_injection.html`;
 const RULES = `!#if env_firefox
 example.com##+js(json-prune-fetch-response, adPlacements adSlots, , propsToMatch, case=player)
+example.com##+js(xml-prune, Ad, , case=manifest)
+example.com##+js(xml-prune, Interstitial, , case=manifest)
 example.com##+js(trusted-edit-inbound-object, JSON.stringify, 0, [?.attestationRequest][?.context.client.userAgent*="channel"].context.client[?.clientName=="WEB"]+={"clientScreen":"CHANNEL"})
 example.com###hide-target
 example.com###procedural-target:remove()
@@ -46,6 +48,15 @@ async function checkPage(browser, filtered) {
       for (const name of ["scriptletGlobals", "safeSelf", "proxyApplyFn"]) {
         Assert.ok(!Object.hasOwn(win, name), `${name} stays private`);
       }
+    }
+    const manifest = await win.__wfManifest;
+    Assert.ok(manifest.includes("<Content"), "The content period survives");
+    for (const name of ["Ad", "Interstitial"]) {
+      Assert.equal(
+        manifest.includes(`<${name}`),
+        !treated,
+        `Overlapping XHR rules independently remove ${name}`
+      );
     }
     const response = await win.__wfPlayerResponse;
     Assert.deepEqual(

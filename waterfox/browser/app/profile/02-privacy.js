@@ -27,6 +27,8 @@ pref("waterfox.blocker.coexist", false);
 // Fetch uBO scriptlets and supplementary resources from Waterfox AUS at
 // runtime. When false, the engine uses only the copies bundled in the build.
 pref("waterfox.blocker.remoteResourcesEnabled", true);
+// Only the application default may select the legacy unsigned protocol.
+pref("waterfox.blocker.signedResources", true);
 
 // Tracking protection and fingerprinting.
 pref("privacy.trackingprotection.lower_network_priority", true);
