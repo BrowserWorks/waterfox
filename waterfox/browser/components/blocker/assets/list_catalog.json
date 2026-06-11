@@ -47,55 +47,71 @@
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
         "filename": "ublock-filters.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2020.txt",
         "filename": "ublock-filters-2020.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin 2020 Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2021.txt",
         "filename": "ublock-filters-2021.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin 2021 Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2022.txt",
         "filename": "ublock-filters-2022.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin 2022 Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2023.txt",
         "filename": "ublock-filters-2023.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin 2023 Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2024.txt",
         "filename": "ublock-filters-2024.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin 2024 Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2025.txt",
         "filename": "ublock-filters-2025.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin 2025 Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2026.txt",
         "filename": "ublock-filters-2026.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin 2026 Filters",
         "format": "Standard"
       },
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-general.txt",
         "filename": "ublock-filters-general.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin filters - General",
+        "format": "Standard"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/ubo-link-shorteners.txt",
+        "filename": "ublock-link-shorteners.txt",
+        "trusted_scriptlets": true,
+        "title": "uBlock Origin filters - Link shorteners",
         "format": "Standard"
       }
     ],
@@ -113,6 +129,7 @@
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
         "filename": "ublock-unbreak.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin filters - Unbreak",
         "format": "Standard"
       }
@@ -131,6 +148,7 @@
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
         "filename": "ublock-quick-fixes.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin filters - Quick Fixes",
         "format": "Standard"
       }
@@ -149,6 +167,7 @@
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
         "filename": "ublock-privacy.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin filters – Privacy",
         "format": "Standard"
       }
@@ -167,6 +186,7 @@
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
         "filename": "ublock-badware.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin filters - Badware risks",
         "format": "Standard"
       }
@@ -185,6 +205,7 @@
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/resource-abuse.txt",
         "filename": "ublock-resource-abuse.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock Origin filters – Resource abuse",
         "format": "Standard"
       }
@@ -257,6 +278,7 @@
       {
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
         "filename": "ublock-annoyances-cookies.txt",
+        "trusted_scriptlets": true,
         "title": "uBlock filters – Cookie Notices",
         "format": "Standard"
       }
