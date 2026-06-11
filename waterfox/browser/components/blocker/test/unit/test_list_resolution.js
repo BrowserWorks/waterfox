@@ -23,7 +23,7 @@ const OLD_LIST = "||old.example^\n";
 let listServer;
 let filename;
 
-add_setup(async function setupLists() {
+add_setup(function setupLists() {
   do_get_profile();
   service.uninit();
   Services.prefs.setBoolPref("waterfox.blocker.enabled", true);
@@ -32,7 +32,7 @@ add_setup(async function setupLists() {
     "waterfox.blocker.enabledLists",
     JSON.stringify(
       Object.fromEntries(
-        (await ListCatalog.loadCatalog()).map(entry => [entry.id, false])
+        ListCatalog.loadCatalogSync().map(entry => [entry.id, false])
       )
     )
   );

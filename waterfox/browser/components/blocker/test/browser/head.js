@@ -52,3 +52,20 @@ async function setupBlocker(extraPrefs = []) {
   await blocker.init();
   return publishNativeRules();
 }
+
+async function contentFetch(browser, url) {
+  return SpecialPowers.spawn(browser, [url], async target => {
+    try {
+      const response = await content.fetch(target);
+      return { success: response.ok, text: await response.text() };
+    } catch (error) {
+      return { success: false, name: error.name };
+    }
+  });
+}
+
+async function serverHits(url) {
+  const query = new URL(url);
+  query.searchParams.set("case", "hits");
+  return (await fetch(query.href)).json();
+}

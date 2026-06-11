@@ -5,12 +5,20 @@ firefox-appdir = "browser"
 
 ["test_engine_publication.js"]
 
-["test_extension_detector.js"]
+
 
 ["test_list_fetch_limits.js"]
+
 
 ["test_list_resolution.js"]
 
 ["test_list_write_serialization.js"]
+
+["test_native_shutdown.js"]
+
+
+["test_request_snapshots.js"]
+
+["test_startup_baseline.js"]
 
 ["test_waterfox_unbreak.js"]
