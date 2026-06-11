@@ -168,6 +168,14 @@ export const EngineCache = {
     if (!file.exists() || file.fileSize === 0) {
       return null;
     }
+    const cacheMeta = ListStore.readJSONSync(cacheMetaPath(), null);
+    if (
+      !cacheMeta?.listsHash ||
+      cacheMeta.descriptorsHash !==
+        computeDescriptorsHash(ListCatalog.getListDescriptorsSync())
+    ) {
+      return null;
+    }
 
     const stream = Cc[
       "@mozilla.org/network/file-input-stream;1"

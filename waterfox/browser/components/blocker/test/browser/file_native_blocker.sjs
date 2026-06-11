@@ -18,6 +18,11 @@ function handleRequest(request, response) {
     response.write(getState(key) || "0");
     return;
   }
+  if (kind === "manifest") {
+    response.setHeader("Content-Type", "application/xml", false);
+    response.write("<MPD><Ad/><Interstitial/><Content/></MPD>");
+    return;
+  }
   if (kind === "player") {
     response.setHeader("Content-Type", "application/json", false);
     response.write('{"adPlacements":[1],"adSlots":[2],"video":"content"}');

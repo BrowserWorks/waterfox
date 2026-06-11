@@ -1,6 +1,19 @@
 /* Any copyright is dedicated to the Public Domain.
  * http://creativecommons.org/publicdomain/zero/1.0/ */
 
+const { EngineCache } = ChromeUtils.importESModule(
+  "resource:///modules/internal/EngineCache.sys.mjs"
+);
+const { ListCatalog } = ChromeUtils.importESModule(
+  "resource:///modules/internal/ListCatalog.sys.mjs"
+);
+const { ListStore } = ChromeUtils.importESModule(
+  "resource:///modules/internal/ListStore.sys.mjs"
+);
+const { WaterfoxBlockerService: service } = ChromeUtils.importESModule(
+  "resource:///modules/WaterfoxBlockerService.sys.mjs"
+);
+
 const TEST_RESOURCES = JSON.stringify([
   {
     name: "gated.js",
@@ -15,6 +28,14 @@ const TEST_RESOURCES = JSON.stringify([
     content: btoa("plain();"),
   },
 ]);
+
+add_setup(function setupProfile() {
+  do_get_profile();
+  registerCleanupFunction(() => {
+    Services.prefs.clearUserPref("waterfox.blocker.enabledLists");
+    Services.prefs.clearUserPref("waterfox.blocker.filterListUrls");
+  });
+});
 
 function createEngine() {
   return Cc["@waterfox.com/waterfox-blocker-engine;1"].createInstance(
@@ -256,6 +277,113 @@ add_task(function test_complex_cosmetic_selectors_survive_index_growth() {
       );
     }
   }
+});
+
+function selectLists(ids, urls = []) {
+  const entries = ListCatalog.loadCatalogSync();
+  Services.prefs.setStringPref(
+    "waterfox.blocker.enabledLists",
+    JSON.stringify(
+      Object.fromEntries(entries.map(({ id }) => [id, ids.includes(id)]))
+    )
+  );
+  Services.prefs.setStringPref(
+    "waterfox.blocker.filterListUrls",
+    JSON.stringify(urls)
+  );
+  return ListCatalog.getListDescriptorsSync();
+}
+
+add_task(async function test_list_permissions_follow_provenance() {
+  const id = "core-ublock-quick-fixes";
+  const [source] = ListCatalog.loadCatalogSync().find(e => e.id === id).sources;
+  const descriptors = selectLists([id, "peter-lowe-adservers"], [source.url]);
+  Assert.deepEqual(await ListCatalog.getListDescriptors(), descriptors);
+  const subscription = ListCatalog.customListFilename(source.url);
+  await ListStore.ensureListsDir();
+  await ListStore.writeText(
+    ListStore.listPath(subscription),
+    "example.org##+js(short, subscription)\nexample.org##+js(plain)"
+  );
+  await ListStore.writeJSON(ListStore.listsMetadataPath(), {
+    lists: [{ url: source.url, filename: subscription, permissionMask: 1 }],
+  });
+  await ListStore.setCustomFiltersText("example.org##+js(gated, local)");
+
+  for (const { complete, listRecords } of [
+    ListStore.resolveLocalListRecordsSync(descriptors),
+    await ListStore.resolveLocalListRecords(descriptors),
+  ]) {
+    Assert.ok(complete);
+    const records = ListStore.withWaterfoxUnbreakRecordSync(listRecords);
+    Assert.deepEqual(
+      records.map(record => [record.filename, record.permissionMask]),
+      [
+        [source.filename, 1],
+        ["peter-lowe-adservers.txt", 0],
+        [subscription, 0],
+        [ListCatalog.customFiltersDescriptor().filename, 1],
+        ["waterfox-unbreak.txt", 1],
+      ],
+      "Only designated bundled sources and local edits are trusted"
+    );
+  }
+
+  await ListStore.writeText(
+    ListStore.listPath(source.filename),
+    "example.org##+js(short, curated)"
+  );
+  await ListStore.writeText(
+    ListStore.listPath("peter-lowe-adservers.txt"),
+    "! Empty after preprocessing"
+  );
+  for (const stored of [
+    ListStore.readStoredListsSync(descriptors),
+    await ListStore.readStoredLists(descriptors),
+  ]) {
+    const records = await service._preprocessListRecords(stored);
+    const engine = service._createEngineFromListRecords(records);
+    const script = injectedScript(engine);
+    Assert.ok(script.includes("curated"), "Stored catalog updates keep trust");
+    Assert.ok(script.includes("local"), "Local edits keep their mask");
+    Assert.ok(script.includes("plain();"), "Subscription rules still apply");
+    Assert.ok(!script.includes("subscription"), "A shared URL grants nothing");
+  }
+});
+
+add_task(async function test_engine_cache_checks_permissions() {
+  const descriptors = selectLists([]);
+  const records = await service._preprocessListRecords([
+    { ...descriptors[0], text: "example.org##+js(gated, local)" },
+  ]);
+  const engine = service._createEngineFromListRecords(records);
+  await EngineCache.write(engine, descriptors, records);
+  Assert.ok(EngineCache.readSync()?.length);
+  Assert.ok(await EngineCache.matchesCurrentLists(descriptors, records));
+
+  const changed = [{ ...records[0], permissionMask: 0 }, records[1]];
+  Assert.ok(
+    !(await EngineCache.matchesCurrentLists(descriptors, changed)),
+    "Changing only a rule source's permissions invalidates the cache"
+  );
+  const policy = [{ ...descriptors[0], permissionMask: 0 }];
+  Assert.ok(!(await EngineCache.matchesCurrentLists(policy, records)));
+
+  const metaPath = ListStore.profilePath(
+    `cache-meta.${Services.appinfo.appBuildID}.json`
+  );
+  const { listsHash } = await IOUtils.readJSON(metaPath);
+  await IOUtils.writeJSON(metaPath, { listsHash });
+  Assert.equal(EngineCache.readSync(), null, "Startup rejects old caches");
+  Assert.ok(!(await EngineCache.matchesCurrentLists(descriptors, records)));
+
+  await EngineCache.write(
+    service._createEngineFromListRecords(changed),
+    policy,
+    changed
+  );
+  Assert.ok(await EngineCache.matchesCurrentLists(policy, changed));
+  Assert.equal(EngineCache.readSync(), null, "Startup checks current masks");
 });
 
 add_task(function test_to_drops_public_suffix_across_cache_reload() {

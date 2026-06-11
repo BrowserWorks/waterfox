@@ -8,6 +8,13 @@ window.__wfSerializedRequest = JSON.stringify({
   context: {client: {clientName: "WEB", userAgent: "channel"}},
 });
 window.__wfPlayerResponse = fetch("file_native_blocker.sjs?case=player").then(response => response.json());
+window.__wfManifest = new Promise((resolve, reject) => {
+  const xhr = new XMLHttpRequest();
+  xhr.open("GET", "file_native_blocker.sjs?case=manifest");
+  xhr.onload = () => resolve(xhr.responseText);
+  xhr.onerror = reject;
+  xhr.send();
+});
 </script>
 </head>
 <body>

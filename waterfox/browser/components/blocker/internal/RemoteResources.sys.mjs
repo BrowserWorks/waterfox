@@ -2,285 +2,470 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-const lazy = {};
+import { clearTimeout, setTimeout } from "resource://gre/modules/Timer.sys.mjs";
+import { ListStore } from "resource:///modules/internal/ListStore.sys.mjs";
+import { readBoundedText } from "resource:///modules/internal/ListUpdates.sys.mjs";
 
-ChromeUtils.defineESModuleGetters(lazy, {
-  ListStore: "resource:///modules/internal/ListStore.sys.mjs",
-  NetUtil: "resource://gre/modules/NetUtil.sys.mjs",
-});
-
-const PREF_REMOTE_RESOURCES_ENABLED = "waterfox.blocker.remoteResourcesEnabled";
-
-// 4 MB ceiling per bundle. The worker outputs are well under 1 MB today; this
-// guards against a runaway response masquerading as a valid payload.
 const MAX_BUNDLE_BYTES = 4 * 1024 * 1024;
-const REDIRECT_RESOURCE_MIME_TYPES = new Set([
+const MAX_AGE_SECONDS = 6 * 60 * 60;
+const MAX_MANIFEST_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const BASE = "resource://waterfox/blocker/assets/resources/";
+const SCRIPTS = "ubo-scriptlets";
+const REDIRECTS = "resources";
+const MANIFEST = "manifest-v3";
+const URLS = {
+  [SCRIPTS]: "https://aus.waterfox.com/v2/blocker/ubo-scriptlets.json",
+  [REDIRECTS]: "https://aus.waterfox.com/v2/blocker/resources.json",
+  [MANIFEST]: "https://aus.waterfox.com/v3/blocker/manifest.json",
+};
+const TEXT_TYPES = new Set([
   "application/javascript",
   "application/json",
+  "text/css",
+  "text/html",
+  "text/plain",
+  "text/xml",
+]);
+const BINARY_TYPES = new Set([
   "audio/mp3",
   "image/gif",
   "image/png",
-  "text/css",
-  "text/html",
-  "text/javascript",
-  "text/plain",
-  "text/xml",
   "video/mp4",
 ]);
 
-const REMOTE_BUNDLES = Object.freeze([
-  Object.freeze({
-    name: "ubo-scriptlets",
-    url: "https://aus.waterfox.com/v2/blocker/ubo-scriptlets.json",
-    bundledUrl:
-      "resource://waterfox/blocker/assets/resources/ubo-scriptlets.json",
-  }),
-  Object.freeze({
-    name: "resources",
-    url: "https://aus.waterfox.com/v2/blocker/resources.json",
-    bundledUrl: "resource://waterfox/blocker/assets/resources/resources.json",
-  }),
-]);
-
 function isRemoteEnabled() {
-  return Services.prefs.getBoolPref(PREF_REMOTE_RESOURCES_ENABLED, true);
+  return Services.prefs.getBoolPref(
+    "waterfox.blocker.remoteResourcesEnabled",
+    true
+  );
 }
 
-function validateBundleText(text) {
-  if (text.length > MAX_BUNDLE_BYTES) {
-    throw new Error(`bundle exceeds ${MAX_BUNDLE_BYTES} bytes`);
+function decodeBase64(value) {
+  if (typeof value !== "string" || /\s/.test(value)) {
+    throw new Error("Invalid Base64 content");
   }
+  return Uint8Array.fromBase64(value, { lastChunkHandling: "strict" });
+}
 
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (err) {
-    throw new Error(`JSON parse failed: ${err?.message || err}`);
+function checkIdentifiers(entries) {
+  const seen = new Set();
+  for (const { name, aliases = [] } of entries) {
+    for (const id of [name, ...aliases]) {
+      if (typeof id !== "string" || !id || /\s/.test(id) || seen.has(id)) {
+        throw new Error("Invalid or duplicate resource identifier");
+      }
+      seen.add(id);
+    }
   }
+  return entries;
+}
 
-  if (!Array.isArray(parsed)) {
-    throw new Error("bundle is not an array");
+function checkDependencies(entries) {
+  const byName = new Map(entries.map(entry => [entry.name, entry]));
+  const visiting = new Set();
+  const depths = new Map();
+  function visit(entry) {
+    const cached = depths.get(entry);
+    if (visiting.has(entry) || visiting.size + (cached ?? 1) > 64) {
+      throw new Error("Cyclic or excessively deep scriptlet dependency");
+    }
+    if (cached) {
+      return cached;
+    }
+    visiting.add(entry);
+    let depth = 1;
+    for (const name of entry.dependencies) {
+      const dep = byName.get(name);
+      if (!dep || dep.permission > entry.permission) {
+        throw new Error(`Missing or restricted dependency of ${entry.name}`);
+      }
+      depth = Math.max(depth, 1 + visit(dep));
+    }
+    visiting.delete(entry);
+    depths.set(entry, depth);
+    return depth;
   }
+  for (const entry of entries) {
+    visit(entry);
+  }
+}
 
-  for (const entry of parsed) {
-    if (!entry || typeof entry !== "object") {
-      throw new Error("bundle entry is not an object");
+function validateScriptlet(name, aliases, mime, source, native) {
+  const helper = native && name.endsWith(".fn");
+  if (
+    mime !== "application/javascript" ||
+    !source ||
+    (helper ? aliases.length : !name.endsWith(".js")) ||
+    aliases.some(id => typeof id !== "string" || !id.endsWith(".js")) ||
+    (native && !helper && !/^function\s+[^(){}\s]+\s*\(/.test(source))
+  ) {
+    throw new Error(`Invalid scriptlet: ${name}`);
+  }
+  // Dependency-only code must not be exposed as a redirect or a +js target.
+  return helper ? "fn/javascript" : mime;
+}
+
+function validate(entries, scripts, native = false) {
+  if (!Array.isArray(entries) || !entries.length) {
+    throw new Error("Expected a nonempty resource array");
+  }
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let hasCallable = false;
+  for (const entry of entries) {
+    const { name, aliases = [], dependencies = [], permission = 0 } = entry;
+    let mime = entry.kind?.mime;
+    if (mime === "text/javascript") {
+      mime = "application/javascript";
     }
-    if (typeof entry.name !== "string" || !entry.name) {
-      throw new Error("bundle entry missing string `name`");
+    if (
+      typeof name !== "string" ||
+      !Array.isArray(aliases) ||
+      !Array.isArray(dependencies) ||
+      (!native && dependencies.length) ||
+      (permission !== 0 && permission !== 1) ||
+      (!TEXT_TYPES.has(mime) && !BINARY_TYPES.has(mime))
+    ) {
+      throw new Error("Invalid resource metadata");
     }
-    if (typeof entry.content !== "string") {
-      throw new Error(`entry "${entry.name}" missing string \`content\``);
+    const bytes = decodeBase64(entry.content);
+    if (!bytes.length && name !== "empty") {
+      throw new Error(`Empty resource content for ${name}`);
     }
-    const mime = entry.kind?.mime;
-    if (!REDIRECT_RESOURCE_MIME_TYPES.has(mime)) {
-      throw new Error(
-        `entry "${entry.name}" has unsupported kind.mime: ${mime}`
+    const source = TEXT_TYPES.has(mime) ? decoder.decode(bytes) : null;
+    if (scripts) {
+      mime = validateScriptlet(name, aliases, mime, source, native);
+      hasCallable ||= mime === "application/javascript";
+      // v2 lacks permission metadata. Never let a name or alias lower the
+      // minimum trust required by a privileged scriptlet.
+      const restricted = [name, ...aliases].some(
+        id =>
+          id.startsWith("trusted-") ||
+          id === "proxy-apply-config.js" ||
+          id === "prevent-clipboard-write.js"
       );
+      entry.permission = restricted ? 1 : permission;
+      entry.dependencies = dependencies;
+    }
+    entry.kind = { mime };
+  }
+  checkIdentifiers(entries);
+  if (scripts && !hasCallable) {
+    throw new Error("No callable scriptlets in bundle");
+  }
+  if (native) {
+    checkDependencies(entries);
+  }
+  return entries;
+}
+
+const RS384 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-384" };
+let gManifestKeys;
+const gVerificationKeys = new Map();
+
+async function importVerificationKey(pin) {
+  if (!gVerificationKeys.has(pin)) {
+    const key = await crypto.subtle.importKey(
+      "spki",
+      decodeBase64(pin),
+      RS384,
+      false,
+      ["verify"]
+    );
+    if (key.algorithm.modulusLength !== 4096) {
+      throw new Error("Expected an RSA-4096 blocker key");
+    }
+    gVerificationKeys.set(pin, key);
+  }
+  return gVerificationKeys.get(pin);
+}
+
+async function matchesSignature(payload, signature) {
+  const pins = await RemoteResources.getManifestKeys();
+  const { azure, yubikey } = pins;
+  if (
+    Object.keys(pins).length !== 2 ||
+    typeof azure !== "string" ||
+    !azure ||
+    typeof yubikey !== "string" ||
+    azure === yubikey ||
+    signature.length !== 512
+  ) {
+    return false;
+  }
+  const configured = yubikey ? [azure, yubikey] : [azure];
+  const keys = await Promise.all(configured.map(importVerificationKey));
+  const bytes = new TextEncoder().encode(payload);
+  for (const key of keys) {
+    if (await crypto.subtle.verify(RS384, key, signature, bytes)) {
+      return true;
     }
   }
-
-  return parsed;
+  return false;
 }
 
-async function readMetaSafely(metaPath) {
-  return lazy.ListStore.readJSON(metaPath, null);
-}
-
-async function writeMeta(metaPath, meta) {
-  try {
-    await lazy.ListStore.writeJSON(metaPath, meta);
-  } catch (err) {
-    console.warn(
-      `[WaterfoxBlocker] Failed writing remote-resource meta ${metaPath}:`,
-      err
-    );
+async function verifyManifest(text) {
+  const envelope = JSON.parse(text);
+  const { payload, signature } = envelope;
+  if (
+    Object.keys(envelope).length !== 2 ||
+    typeof payload !== "string" ||
+    !payload.isWellFormed() ||
+    !(await matchesSignature(payload, decodeBase64(signature)))
+  ) {
+    throw new Error("Invalid blocker manifest signature");
   }
-}
-
-async function fetchBundle(bundle, previousEtag) {
-  const headers = new Headers();
-  if (previousEtag) {
-    headers.set("If-None-Match", previousEtag);
-  }
-
-  const response = await fetch(bundle.url, {
-    cache: "no-store",
-    headers,
-  });
-
-  if (response.status === 304) {
-    return { notModified: true };
-  }
-
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-
-  return {
-    etag: response.headers.get("ETag") || "",
-    notModified: false,
-    text: await response.text(),
-  };
-}
-
-async function refreshOneBundle(bundle) {
-  const filePath = lazy.ListStore.remoteResourceFilePath(bundle.name);
-  const metaPath = lazy.ListStore.remoteResourceMetaPath(bundle.name);
-  const previous = (await readMetaSafely(metaPath)) || {
-    etag: "",
-    lastError: "",
-    lastFetched: 0,
-  };
-
+  const snapshot = JSON.parse(payload);
+  const { version, issuedAt, ublock, brave, scriptlets, resources } = snapshot;
   const now = Date.now();
-  const nextMeta = {
-    etag: previous.etag || "",
-    lastAttempt: now,
-    lastError: "",
-    lastFetched: previous.lastFetched || 0,
-  };
+  if (
+    Object.keys(snapshot).length !== 6 ||
+    version !== 3 ||
+    !Number.isSafeInteger(issuedAt) ||
+    issuedAt > now + 5 * 60 * 1000 ||
+    now - issuedAt > MAX_MANIFEST_AGE_MS ||
+    ![ublock, brave].every(
+      rev => typeof rev === "string" && /^[0-9a-f]{40}$/.test(rev)
+    )
+  ) {
+    throw new Error("Invalid or expired blocker manifest");
+  }
+  const entries = checkIdentifiers([
+    ...validate(scriptlets, true, true),
+    ...validate(resources, false),
+  ]);
+  return { entries, issuedAt, payload };
+}
 
+function parseBundle(name, text) {
+  if (name === MANIFEST) {
+    return verifyManifest(text);
+  }
+  return { entries: validate(JSON.parse(text), name === SCRIPTS) };
+}
+
+async function readCached(name) {
   try {
-    const result = await fetchBundle(bundle, previous.etag);
-
-    if (result.notModified) {
-      await writeMeta(metaPath, nextMeta);
-      return;
+    const bytes = await IOUtils.read(ListStore.remoteResourceFilePath(name), {
+      maxBytes: MAX_BUNDLE_BYTES + 1,
+    });
+    if (bytes.length > MAX_BUNDLE_BYTES) {
+      throw new Error("Stored bundle is too large");
     }
-
-    validateBundleText(result.text);
-
-    await lazy.ListStore.ensureRootDir();
-    await lazy.ListStore.writeText(filePath, result.text);
-
-    nextMeta.etag = result.etag || "";
-    nextMeta.lastFetched = now;
-    await writeMeta(metaPath, nextMeta);
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return await parseBundle(name, text);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : String(err || "unknown error");
-    nextMeta.lastError = message.slice(0, 500);
-    console.warn(
-      `[WaterfoxBlocker] Failed to refresh remote bundle "${bundle.name}":`,
-      err
-    );
-    await writeMeta(metaPath, nextMeta);
+    if (
+      err.name !== "NotFoundError" &&
+      err.result !== Cr.NS_ERROR_FILE_NOT_FOUND
+    ) {
+      console.warn(`[WaterfoxBlocker] Ignoring stored ${name}:`, err);
+    }
+    return null;
   }
 }
 
-async function readBundledArray(bundledUrl) {
-  const response = await fetch(bundledUrl, { cache: "no-store" });
+function readPackagedSync(name) {
+  const text = ListStore.readLocalTextSync(`${BASE}${name}.json`, {
+    maxBytes: MAX_BUNDLE_BYTES,
+    fatal: true,
+  });
+  return validate(JSON.parse(text), name === SCRIPTS, name === SCRIPTS);
+}
+
+async function readPackaged(name) {
+  const response = await fetch(`${BASE}${name}.json`);
   if (!response.ok) {
-    throw new Error(
-      `Bundled resource ${bundledUrl} returned ${response.status}`
-    );
+    throw new Error(`Missing packaged ${name}: HTTP ${response.status}`);
   }
-  return validateBundleText(await response.text());
+  return validate(await response.json(), name === SCRIPTS, name === SCRIPTS);
 }
 
-function readResourceArraySync(uri) {
-  const stream = lazy.NetUtil.newChannel({
-    uri,
-    loadUsingSystemPrincipal: true,
-  }).open();
-  try {
-    const length = stream.available();
-    if (length > MAX_BUNDLE_BYTES) {
-      throw new Error(`bundle exceeds ${MAX_BUNDLE_BYTES} bytes`);
-    }
-    return validateBundleText(
-      lazy.NetUtil.readInputStreamToString(stream, length, { charset: "UTF-8" })
-    );
-  } finally {
-    stream.close();
+function freshnessMs(headers) {
+  const control = headers.get("Cache-Control") || "";
+  if (/\b(?:no-cache|no-store)\b/i.test(control)) {
+    return 0;
   }
+  const seconds = Number(/(?:^|,)\s*max-age=(\d+)/i.exec(control)?.[1] || 0);
+  const age = Math.max(0, Number(headers.get("Age")) || 0);
+  return Math.max(0, Math.min(seconds, MAX_AGE_SECONDS) - age) * 1000;
 }
 
-async function readRemoteArray(bundle) {
-  const filePath = lazy.ListStore.remoteResourceFilePath(bundle.name);
-  if (!(await IOUtils.exists(filePath))) {
-    return null;
+async function download(name, etag, fetchImpl) {
+  const headers = new Headers();
+  if (etag) {
+    headers.set("If-None-Match", etag);
   }
-
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
   try {
-    const text = await lazy.ListStore.readText(filePath);
-    if (!text) {
-      return null;
+    const response = await fetchImpl(URLS[name], {
+      cache: "no-store",
+      credentials: "omit",
+      headers,
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (response.status !== 200 && !(response.status === 304 && etag)) {
+      throw new Error(`Unexpected HTTP ${response.status}`);
     }
-    return validateBundleText(text);
+    return {
+      text:
+        response.status === 304
+          ? null
+          : await readBoundedText(response, MAX_BUNDLE_BYTES, name, true),
+      etag:
+        response.headers.get("ETag") || (response.status === 304 ? etag : ""),
+      expiresMs: freshnessMs(response.headers),
+    };
   } catch (err) {
-    console.warn(
-      `[WaterfoxBlocker] Stored remote bundle "${bundle.name}" is invalid, falling back to bundled copy:`,
-      err
-    );
-    return null;
+    controller.abort();
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function refreshBundle(name, force, fetchImpl) {
+  const file = ListStore.remoteResourceFilePath(name);
+  const metaPath = ListStore.remoteResourceMetaPath(name);
+  const previous = await ListStore.readJSON(metaPath, null);
+  const now = Date.now();
+  const elapsed = now - previous?.lastFetched;
+  if (
+    !force &&
+    elapsed >= 0 &&
+    elapsed < Math.min(previous.expiresMs, MAX_AGE_SECONDS * 1000) &&
+    (await readCached(name))
+  ) {
+    return false;
+  }
+
+  let result = await download(name, previous?.etag, fetchImpl);
+  let issuedAt = previous?.issuedAt;
+  if (result.text === null && !(await readCached(name))) {
+    result = await download(name, "", fetchImpl);
+  }
+  if (result.text !== null) {
+    const snapshot = await parseBundle(name, result.text);
+    if (name === MANIFEST) {
+      const current = await readCached(name);
+      if (
+        snapshot.issuedAt < Math.max(issuedAt || 0, current?.issuedAt || 0) ||
+        (snapshot.issuedAt === current?.issuedAt &&
+          snapshot.payload !== current.payload)
+      ) {
+        throw new Error("Refusing an older or conflicting blocker manifest");
+      }
+      issuedAt = snapshot.issuedAt;
+    } else {
+      const other = name === SCRIPTS ? REDIRECTS : SCRIPTS;
+      const counterpart =
+        (await readCached(other))?.entries ?? (await readPackaged(other));
+      checkIdentifiers(snapshot.entries.concat(counterpart));
+    }
+    // A crash must never leave a validator associated with different bytes.
+    await IOUtils.remove(metaPath, { ignoreAbsent: true });
+    await ListStore.writeText(file, result.text);
+  }
+  try {
+    await ListStore.writeJSON(metaPath, {
+      etag: result.etag,
+      expiresMs: result.expiresMs,
+      issuedAt,
+      lastFetched: now,
+    });
+  } catch (err) {
+    console.warn(`[WaterfoxBlocker] Failed to cache ${name} metadata:`, err);
+  }
+  return result.text !== null;
 }
 
 export const RemoteResources = {
-  REMOTE_BUNDLES,
-
-  readMergedResourcesSync() {
-    const merged = [];
-    for (const bundle of REMOTE_BUNDLES) {
-      let entries = null;
-      if (isRemoteEnabled()) {
-        const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-        file.initWithPath(lazy.ListStore.remoteResourceFilePath(bundle.name));
-        if (file.exists()) {
-          try {
-            entries = readResourceArraySync(Services.io.newFileURI(file));
-          } catch (err) {
-            console.warn(
-              `[WaterfoxBlocker] Invalid stored resource ${bundle.name}:`,
-              err
-            );
-          }
-        }
-      }
-      entries ??= readResourceArraySync(bundle.bundledUrl);
-      merged.push(...entries);
-    }
-    return merged;
+  get requiresSignature() {
+    return Services.prefs
+      .getDefaultBranch("")
+      .getBoolPref("waterfox.blocker.signedResources", true);
   },
 
-  async refresh() {
-    if (!isRemoteEnabled()) {
-      return;
+  async getManifestKeys() {
+    if (!gManifestKeys) {
+      const response = await fetch(
+        "resource://waterfox/blocker/manifest-keys.json"
+      );
+      if (!response.ok) {
+        throw new Error("Missing packaged blocker verification keys");
+      }
+      gManifestKeys = Object.freeze(await response.json());
     }
+    return gManifestKeys;
+  },
 
-    for (const bundle of REMOTE_BUNDLES) {
+  readMergedResourcesSync() {
+    // Web Crypto is async. A pinned build starts from packaged code until
+    // the cached signed manifest has been verified for this process.
+    if (isRemoteEnabled() && !this.requiresSignature) {
       try {
-        await refreshOneBundle(bundle);
+        const entries = [SCRIPTS, REDIRECTS].flatMap(name => {
+          const path = ListStore.remoteResourceFilePath(name);
+          try {
+            const text = ListStore.readTextSync(path, {
+              maxBytes: MAX_BUNDLE_BYTES,
+              fatal: true,
+            });
+            return parseBundle(name, text).entries;
+          } catch (_) {
+            return readPackagedSync(name);
+          }
+        });
+        return checkIdentifiers(entries);
       } catch (err) {
-        // refreshOneBundle handles its own errors. This is a safety net so
-        // one bad bundle never aborts the rest.
-        console.warn(
-          `[WaterfoxBlocker] Unexpected error refreshing "${bundle.name}":`,
-          err
-        );
+        console.warn("[WaterfoxBlocker] Conflicting stored resources:", err);
       }
     }
+    return readPackagedSync(SCRIPTS).concat(readPackagedSync(REDIRECTS));
   },
 
   async readMergedResources() {
-    const remoteEnabled = isRemoteEnabled();
-    const merged = [];
-
-    for (const bundle of REMOTE_BUNDLES) {
-      let entries = null;
-      if (remoteEnabled) {
-        entries = await readRemoteArray(bundle);
-      }
-      if (!entries) {
-        entries = await readBundledArray(bundle.bundledUrl);
-      }
-      if (entries.length) {
-        merged.push(...entries);
+    if (isRemoteEnabled()) {
+      if (this.requiresSignature) {
+        const manifest = await readCached(MANIFEST);
+        if (manifest) {
+          return manifest.entries;
+        }
+      } else {
+        const entries = await Promise.all(
+          [SCRIPTS, REDIRECTS].map(
+            async name =>
+              (await readCached(name))?.entries ?? readPackaged(name)
+          )
+        );
+        try {
+          return checkIdentifiers(entries.flat());
+        } catch (err) {
+          console.warn("[WaterfoxBlocker] Conflicting stored resources:", err);
+        }
       }
     }
+    return (
+      await Promise.all([readPackaged(SCRIPTS), readPackaged(REDIRECTS)])
+    ).flat();
+  },
 
-    return merged;
+  async refresh(force = false, fetchImpl = fetch) {
+    if (!isRemoteEnabled()) {
+      return false;
+    }
+    const bundles = this.requiresSignature ? [MANIFEST] : [SCRIPTS, REDIRECTS];
+    await ListStore.ensureRootDir();
+    let changed = false;
+    for (const name of bundles) {
+      try {
+        const updated = await refreshBundle(name, force, fetchImpl);
+        changed ||= updated;
+      } catch (err) {
+        console.warn(`[WaterfoxBlocker] Failed to refresh ${name}:`, err);
+      }
+    }
+    return changed;
   },
 };

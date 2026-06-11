@@ -8,13 +8,31 @@ ChromeUtils.defineESModuleGetters(lazy, {
   RemoteResources: "resource:///modules/internal/RemoteResources.sys.mjs",
 });
 
+function enginePayload(entries) {
+  // Native dependencies are shared. uBO's XHR helper stores its modifier on
+  // the function, so each rule needs a fresh function for overlapping matches.
+  const helper = entries.find(entry => entry.name === "modify-xhr-response.fn");
+  if (helper?.kind.mime === "fn/javascript") {
+    const source = atob(helper.content);
+    if (
+      source.startsWith("function modifyXhrResponseFn(") &&
+      source.includes("modifyXhrResponseFn.xhrInstances")
+    ) {
+      helper.content = btoa(
+        `function modifyXhrResponseFn(...args) { return (${source})(...args); }`
+      );
+    }
+  }
+  return JSON.stringify(entries);
+}
+
 export const Resources = {
   async read() {
-    return JSON.stringify(await lazy.RemoteResources.readMergedResources());
+    return enginePayload(await lazy.RemoteResources.readMergedResources());
   },
 
   loadSync(engine) {
-    const payload = JSON.stringify(
+    const payload = enginePayload(
       lazy.RemoteResources.readMergedResourcesSync()
     );
     engine.useResources(payload);
