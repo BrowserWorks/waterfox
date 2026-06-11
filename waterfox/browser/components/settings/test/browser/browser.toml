@@ -1,6 +1,10 @@
 [DEFAULT]
 support-files = ["head.js"]
 
+["browser_waterfox_appearance.js"]
+
+["browser_waterfox_chrome_styles.js"]
+
 ["browser_waterfox_settings_registration.js"]
 support-files = ["file_my_filters.sjs"]
 
