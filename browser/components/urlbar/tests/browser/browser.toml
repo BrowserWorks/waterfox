@@ -505,6 +505,8 @@ support-files = ["!/browser/base/content/test/protectionsUI/trackingPage.html"]
 skip-if = [
   "os == 'mac' && os_version == '15.30'", # bug 2062465
 ]
+
+["browser_trust_panel_breach_alerts_disabled.js"]
 ["browser_trust_panel_cert_exception.js"]
 
 ["browser_trust_panel_focus.js"]
