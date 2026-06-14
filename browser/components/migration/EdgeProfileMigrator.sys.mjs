@@ -124,17 +124,17 @@ EdgeTypedURLMigrator.prototype = {
     return this._typedURLs.size > 0;
   },
 
-  migrate(aCallback) {
+  migrate(aCallback, historyMaxAgeInDays) {
     let typedURLs = this._typedURLs;
     let pageInfos = [];
     let now = new Date();
-    let maxDate = new Date(
-      Date.now() - MigrationUtils.HISTORY_MAX_AGE_IN_MILLISECONDS
-    );
+    let cutoff = MigrationUtils.getHistoryCutoff(historyMaxAgeInDays);
+    let outOfRange = 0;
 
     for (let [urlString, time] of typedURLs) {
       let visitDate = time ? lazy.PlacesUtils.toDate(time) : now;
-      if (time && visitDate < maxDate) {
+      if (time && cutoff !== null && visitDate < cutoff) {
+        outOfRange++;
         continue;
       }
 
@@ -148,14 +148,14 @@ EdgeTypedURLMigrator.prototype = {
         visits: [
           {
             transition: lazy.PlacesUtils.history.TRANSITIONS.TYPED,
-            date: time ? lazy.PlacesUtils.toDate(time) : new Date(),
+            date: visitDate,
           },
         ],
       });
     }
 
     if (!pageInfos.length) {
-      aCallback(typedURLs.size == 0);
+      aCallback(typedURLs.size == outOfRange);
       return;
     }
 
@@ -181,8 +181,8 @@ EdgeTypedURLDBMigrator.prototype = {
     return !!this.db;
   },
 
-  migrate(callback) {
-    this._migrateTypedURLsFromDB().then(
+  migrate(callback, historyMaxAgeInDays) {
+    this._migrateTypedURLsFromDB(historyMaxAgeInDays).then(
       () => callback(true),
       ex => {
         console.error(ex);
@@ -191,7 +191,7 @@ EdgeTypedURLDBMigrator.prototype = {
     );
   },
 
-  async _migrateTypedURLsFromDB() {
+  async _migrateTypedURLsFromDB(historyMaxAgeInDays) {
     if (await lazy.ESEDBReader.dbLocked(this.db)) {
       throw new Error("Edge seems to be running - its database is locked.");
     }
@@ -215,14 +215,12 @@ EdgeTypedURLDBMigrator.prototype = {
 
     let pageInfos = [];
 
-    const kDateCutOff = new Date(
-      Date.now() - MigrationUtils.HISTORY_MAX_AGE_IN_MILLISECONDS
-    );
+    let cutoff = MigrationUtils.getHistoryCutoff(historyMaxAgeInDays);
     for (let typedUrlInfo of typedUrls) {
       let date = typedUrlInfo.AccessDateTimeUTC;
       if (!date) {
-        date = kDateCutOff;
-      } else if (date < kDateCutOff) {
+        date = new Date(cutoff ?? Date.now());
+      } else if (cutoff !== null && date < cutoff) {
         continue;
       }
 
@@ -241,7 +239,9 @@ EdgeTypedURLDBMigrator.prototype = {
         ],
       });
     }
-    await MigrationUtils.insertVisitsWrapper(pageInfos);
+    if (pageInfos.length) {
+      await MigrationUtils.insertVisitsWrapper(pageInfos);
+    }
   },
 };
 

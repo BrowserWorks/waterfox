@@ -85,6 +85,9 @@ run-if = [
   "os == 'win'",
 ]
 
+["test_FirefoxImport_history.js"]
+prefs = ["browser.migrate.history.maxAgeInDays=3"]
+
 ["test_MigrationUtils_timedRetry.js"]
 
 ["test_PasswordFileMigrator.js"]

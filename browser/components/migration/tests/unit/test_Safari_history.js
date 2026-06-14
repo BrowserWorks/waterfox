@@ -74,6 +74,37 @@ add_setup(async function setup() {
   });
 });
 
+add_task(async function testHistoryRange() {
+  const { SafariProfileMigrator } = ChromeUtils.importESModule(
+    "resource:///modules/SafariProfileMigrator.sys.mjs"
+  );
+  const pref = "browser.migrate.history.maxAgeInDays";
+  Services.prefs.setIntPref(pref, 1);
+  try {
+    let migrator = new SafariProfileMigrator();
+    let history = MigrationUtils.resourceTypes.HISTORY;
+    Assert.ok(
+      (await migrator.getMigrateData(null)) & history,
+      "Discover visits older than the preference"
+    );
+    for (let [options, expected] of [
+      [{ historyMaxAgeInDays: 7 }, true],
+      [{ historyMaxAgeInDays: null }, true],
+      [undefined, false],
+    ]) {
+      await PlacesUtils.history.clear();
+      await migrator.migrate(history, false, null, undefined, options);
+      Assert.equal(
+        !!(await PlacesUtils.history.fetch(TEST_URLS[0].url)),
+        expected,
+        "Apply the range at import time"
+      );
+    }
+  } finally {
+    Services.prefs.clearUserPref(pref);
+  }
+});
+
 add_task(async function testHistoryImport() {
   await PlacesUtils.history.clear();
 

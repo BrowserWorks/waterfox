@@ -379,6 +379,19 @@ export class MigrationWizardParent extends JSWindowActorParent {
       }
     }
 
+    let options = {};
+    let { historyMaxAgeInDays } = migrationDetails;
+    if (
+      !migrationDetails.autoMigration &&
+      resourceTypesToMigrate & MigrationUtils.resourceTypes.HISTORY &&
+      (historyMaxAgeInDays === null ||
+        lazy.MigrationWizardConstants.HISTORY_RANGES_IN_DAYS.includes(
+          historyMaxAgeInDays
+        ))
+    ) {
+      options.historyMaxAgeInDays = historyMaxAgeInDays;
+    }
+
     if (migrationDetails.manualPasswordFilePath) {
       // The caller supplied a password export file for another browser. We're
       // going to pretend that there was a PASSWORDS resource to represent the
@@ -537,7 +550,8 @@ export class MigrationWizardParent extends JSWindowActorParent {
                   : lazy.MigrationWizardConstants.PROGRESS_VALUE.WARNING,
                 message: await this.#getStringForImportQuantity(
                   migrationDetails.key,
-                  foundResourceTypeName
+                  foundResourceTypeName,
+                  options.historyMaxAgeInDays
                 ),
               };
             }
@@ -546,7 +560,8 @@ export class MigrationWizardParent extends JSWindowActorParent {
               progress,
             });
           }
-        }
+        },
+        options
       );
     } catch (e) {
       console.error(e);
@@ -734,10 +749,16 @@ export class MigrationWizardParent extends JSWindowActorParent {
    * @param {string} resourceTypeStr
    *   A string mapping to one of the key values of
    *   MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.
+   * @param {number|null} [historyMaxAgeInDays]
+   *   The requested history range, or null for all available history.
    * @returns {Promise<string>}
    *   The success string for the resource type after migration has completed.
    */
-  #getStringForImportQuantity(migratorKey, resourceTypeStr) {
+  #getStringForImportQuantity(
+    migratorKey,
+    resourceTypeStr,
+    historyMaxAgeInDays = MigrationUtils.HISTORY_MAX_AGE_IN_DAYS
+  ) {
     if (migratorKey == lazy.FirefoxProfileMigrator.key) {
       return "";
     }
@@ -758,10 +779,15 @@ export class MigrationWizardParent extends JSWindowActorParent {
         });
       }
       case lazy.MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.HISTORY: {
+        if (historyMaxAgeInDays === null) {
+          return lazy.gFluentStrings.formatValue(
+            "migration-wizard-progress-success-history-all"
+          );
+        }
         return lazy.gFluentStrings.formatValue(
           "migration-wizard-progress-success-history",
           {
-            maxAgeInDays: MigrationUtils.HISTORY_MAX_AGE_IN_DAYS,
+            maxAgeInDays: historyMaxAgeInDays,
           }
         );
       }
@@ -777,6 +803,11 @@ export class MigrationWizardParent extends JSWindowActorParent {
       case lazy.MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.FORMDATA: {
         return lazy.gFluentStrings.formatValue(
           "migration-wizard-progress-success-formdata"
+        );
+      }
+      case lazy.MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.COOKIES: {
+        return lazy.gFluentStrings.formatValue(
+          "migration-wizard-progress-success-cookies"
         );
       }
       case lazy.MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES

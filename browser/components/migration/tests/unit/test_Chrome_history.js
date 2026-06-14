@@ -179,6 +179,41 @@ add_task(async function test_import() {
   }
 });
 
+add_task(async function test_history_range() {
+  setupHistoryFile();
+  await setVisitTimes(ChromeMigrationUtils.dateToChromeTime(dateDaysAgo(10)));
+  let migrator = await MigrationUtils.getMigrator("chrome");
+  const limitPref = "browser.migrate.chrome.history.limit";
+  Services.prefs.setIntPref(limitPref, 1);
+  try {
+    for (let [historyMaxAgeInDays, expected] of [
+      [7, 0],
+      [null, TEST_URLS.length],
+      [30, TEST_URLS.length],
+      [undefined, 1],
+    ]) {
+      await PlacesUtils.history.clear();
+      await migrator.migrate(
+        MigrationUtils.resourceTypes.HISTORY,
+        false,
+        PROFILE,
+        undefined,
+        { historyMaxAgeInDays }
+      );
+      const entries = await Promise.all(
+        TEST_URLS.map(({ url }) => PlacesUtils.history.fetch(url))
+      );
+      Assert.equal(
+        entries.filter(Boolean).length,
+        expected,
+        `Ten-day-old Chrome visits with range ${historyMaxAgeInDays}`
+      );
+    }
+  } finally {
+    Services.prefs.clearUserPref(limitPref);
+  }
+});
+
 add_task(async function test_import_future_date() {
   setupHistoryFile();
   await PlacesUtils.history.clear();

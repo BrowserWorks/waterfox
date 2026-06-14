@@ -151,14 +151,11 @@ async function waitForTestMigration(
   matchedExtensions = 1
 ) {
   let sandbox = sinon.createSandbox();
-  let sourceHistogram = TelemetryTestUtils.getAndClearHistogram(
-    "FX_MIGRATION_SOURCE_BROWSER"
-  );
-  let usageHistogram =
-    TelemetryTestUtils.getAndClearKeyedHistogram("FX_MIGRATION_USAGE");
-  let errorHistogram = TelemetryTestUtils.getAndClearKeyedHistogram(
-    "FX_MIGRATION_ERRORS"
-  );
+  let { key, sourceID } = InternalTestingProfileMigrator;
+  let { sourceBrowser, usage, errors } = Glean.browserMigration;
+  let sourceBefore = sourceBrowser.testGetValue()?.values[sourceID] ?? 0;
+  let usageBefore = usage[key].testGetValue()?.values ?? {};
+  let errorsBefore = errors[key].testGetValue()?.values ?? {};
 
   // Fake out the getResources method of the migrator so that we return
   // a single fake MigratorResource per availableResourceType.
@@ -194,7 +191,7 @@ async function waitForTestMigration(
 
   // Fake out the migrate method of the migrator and assert that the
   // next time it's called, its arguments match our expectations.
-  return new Promise(resolve => {
+  let migration = new Promise(resolve => {
     sandbox
       .stub(InternalTestingProfileMigrator.prototype, "migrate")
       .callsFake((aResourceTypes, aStartup, aProfile, aProgressCallback) => {
@@ -250,52 +247,37 @@ async function waitForTestMigration(
           }
         }
 
-        let usageHistogramSnapshot =
-          usageHistogram.snapshot()[InternalTestingProfileMigrator.key];
-
-        let errorHistogramSnapshot =
-          errorHistogram.snapshot()[InternalTestingProfileMigrator.key];
-
-        for (let resourceTypeName in MigrationUtils.resourceTypes) {
-          let resourceType = MigrationUtils.resourceTypes[resourceTypeName];
-          if (resourceType == MigrationUtils.resourceTypes.ALL) {
-            continue;
-          }
-
-          if (expectedResourceTypes.includes(resourceType)) {
-            Assert.equal(
-              usageHistogramSnapshot.values[Math.log2(resourceType)],
-              1,
-              `Should have set resource type ${resourceTypeName} on the FX_MIGRATION_USAGE keyed histogram.`
-            );
-
-            if (errorResourceTypes.includes(resourceType)) {
-              Assert.equal(
-                errorHistogramSnapshot.values[Math.log2(resourceType)],
-                1,
-                `Should have set resource type ${resourceTypeName} on the FX_MIGRATION_ERRORS keyed histogram.`
-              );
-            }
-          } else {
-            let value = usageHistogramSnapshot.values[Math.log2(resourceType)];
-            Assert.ok(
-              value === 0 || value === undefined,
-              `Should not have set resource type ${resourceTypeName} on the FX_MIGRATION_USAGE keyed histogram.`
-            );
-          }
-        }
-
         Services.obs.notifyObservers(null, "Migration:Ended");
-
-        TelemetryTestUtils.assertHistogram(
-          sourceHistogram,
-          InternalTestingProfileMigrator.sourceID,
-          1
-        );
-
         resolve();
       });
-  }).finally(async () => {
+  });
+
+  try {
+    await migration;
+    let usageAfter = usage[key].testGetValue()?.values ?? {};
+    let errorsAfter = errors[key].testGetValue()?.values ?? {};
+    for (let [name, type] of Object.entries(MigrationUtils.resourceTypes)) {
+      if (type == MigrationUtils.resourceTypes.ALL) {
+        continue;
+      }
+      let bucket = Math.log2(type);
+      Assert.equal(
+        (usageAfter[bucket] ?? 0) - (usageBefore[bucket] ?? 0),
+        Number(expectedResourceTypes.includes(type)),
+        `Usage for ${key} ${name}`
+      );
+      Assert.equal(
+        (errorsAfter[bucket] ?? 0) - (errorsBefore[bucket] ?? 0),
+        Number(errorResourceTypes.includes(type)),
+        `Errors for ${key} ${name}`
+      );
+    }
+    Assert.equal(
+      sourceBrowser.testGetValue()?.values[sourceID],
+      sourceBefore + 1,
+      `Recorded one migration from ${key}`
+    );
+  } finally {
     sandbox.restore();
 
     // MigratorBase caches resources fetched by the getResources method
@@ -307,7 +289,7 @@ async function waitForTestMigration(
       InternalTestingProfileMigrator.key
     );
     migrator.flushResourceCache();
-  });
+  }
 }
 
 /**
@@ -441,13 +423,10 @@ function assertQuantitiesShown(
           progressGroup.dataset.resourceType ==
           MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.HISTORY
         ) {
-          // HISTORY is a special case that doesn't show the number of imported
-          // history entries, but instead shows the maximum number of days of history
-          // that might have been imported.
-          Assert.notEqual(
-            messageText.indexOf(MigrationUtils.HISTORY_MAX_AGE_IN_DAYS),
-            -1,
-            `Found expected maximum number of days of history: ${messageText}`
+          Assert.equal(
+            messageText,
+            "All available history",
+            "The wizard imports all available history by default"
           );
         } else if (
           progressGroup.dataset.resourceType ==

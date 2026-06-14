@@ -113,9 +113,9 @@ export class MigratorBase {
    * - a ``type`` getter, returning any of the migration resource types (see
    *   MigrationUtils.resourceTypes).
    *
-   * - a ``migrate`` method, taking two arguments,
-   *   aCallback(bool success, object details), for migrating the data for
-   *   this resource.  It may do its job synchronously or asynchronously.
+   * - a ``migrate`` method taking aCallback(bool success, object details).
+   *   History resources also receive the optional maximum age in days, or
+   *   null for all available history. Migration may be synchronous or asynchronous.
    *   Either way, it must call aCallback(bool aSuccess, object details)
    *   when it's done.  In the case of an exception thrown from ``migrate``,
    *   it's taken as if aCallback(false, {}) is called. The details
@@ -291,8 +291,17 @@ export class MigratorBase {
    *   resource type followed by a boolean indicating whether or not the resource
    *   was migrated successfully and optionally an object containing additional
    *   details.
+   * @param {object} [options]
+   * @param {number|null} [options.historyMaxAgeInDays]
+   *   Omit to use the history preference, or pass null for all available history.
    */
-  async migrate(aItems, aStartup, aProfile, aProgressCallback = () => {}) {
+  async migrate(
+    aItems,
+    aStartup,
+    aProfile,
+    aProgressCallback = () => {},
+    { historyMaxAgeInDays } = {}
+  ) {
     let resources = await this.#getMaybeCachedResources(aProfile);
     if (!resources.length) {
       throw new Error("migrate called for a non-existent source");
@@ -415,7 +424,11 @@ export class MigratorBase {
           // If migrate throws, an error occurred, and the callback
           // (itemMayBeDone) might haven't been called.
           try {
-            res.migrate(resourceDone);
+            if (migrationType == lazy.MigrationUtils.resourceTypes.HISTORY) {
+              res.migrate(resourceDone, historyMaxAgeInDays);
+            } else {
+              res.migrate(resourceDone);
+            }
           } catch (ex) {
             console.error(ex);
             resourceDone(false);
