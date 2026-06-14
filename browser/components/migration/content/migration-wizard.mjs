@@ -19,6 +19,7 @@ export class MigrationWizard extends HTMLElement {
   #browserProfileSelector = null;
   #browserProfileSelectorList = null;
   #resourceTypeList = null;
+  #historyRange = null;
   #shadowRoot = null;
   #importButton = null;
   #importFromFileButton = null;
@@ -99,6 +100,12 @@ export class MigrationWizard extends HTMLElement {
                 <label id="history" class="resource-type-label" data-resource-type="HISTORY">
                   <input type="checkbox"/><span data-l10n-id="migration-history-option-label"></span>
                 </label>
+                <label hidden>
+                  <span data-l10n-id="migration-history-range-label"></span>
+                  <select id="history-range">
+                    <option value="all" data-l10n-id="migration-history-range-all"></option>
+                  </select>
+                </label>
                 <label id="extensions" class="resource-type-label" data-resource-type="EXTENSIONS">
                   <input type="checkbox"/><span data-l10n-id="migration-extensions-option-label"></span>
                 </label>
@@ -107,6 +114,9 @@ export class MigrationWizard extends HTMLElement {
                 </label>
                 <label id="payment-methods" class="resource-type-label" data-resource-type="PAYMENT_METHODS">
                   <input type="checkbox"/><span data-l10n-id="migration-payment-methods-option-label"></span>
+                </label>
+                <label id="cookies" class="resource-type-label" data-resource-type="COOKIES">
+                  <input type="checkbox"/><span data-l10n-id="migration-cookies-option-label"></span>
                 </label>
               </fieldset>
             </details>
@@ -281,6 +291,23 @@ export class MigrationWizard extends HTMLElement {
             </moz-button-group>
           </div>
 
+          <div name="page-firefox-password-permission">
+            <h1 data-l10n-id="migration-firefox-password-import-header" part="header"></h1>
+            <span data-l10n-id="migration-firefox-password-import-steps-header"></span>
+            <ol>
+              <li data-l10n-id="migration-firefox-password-import-step1"></li>
+              <li data-l10n-id="migration-firefox-password-import-step2"></li>
+              <li data-l10n-id="migration-firefox-password-import-step3"></li>
+            </ol>
+            <p>
+              <span data-l10n-id="migration-firefox-password-import-step4"></span>
+            </p>
+            <moz-button-group class="buttons" part="buttons">
+              <button class="manual-password-import-skip" data-l10n-id="migration-manual-password-import-skip-button"></button>
+              <button class="manual-password-import-select primary" data-l10n-id="migration-manual-password-import-select-button"></button>
+            </moz-button-group>
+          </div>
+
           <div name="page-safari-permission">
             <h1 data-l10n-id="migration-wizard-selection-header" part="header"></h1>
             <div data-l10n-id="migration-wizard-safari-permissions-sub-header"></div>
@@ -367,6 +394,15 @@ export class MigrationWizard extends HTMLElement {
     this.#browserProfileSelector.addEventListener("mousedown", this);
     this.#resourceTypeList = shadow.querySelector("#resource-type-list");
     this.#resourceTypeList.addEventListener("change", this);
+    this.#historyRange = shadow.querySelector("#history-range");
+    for (let days of MigrationWizardConstants.HISTORY_RANGES_IN_DAYS) {
+      let option = document.createElement("option");
+      option.value = days;
+      document.l10n.setAttributes(option, "migration-history-range-days", {
+        days,
+      });
+      this.#historyRange.append(option);
+    }
 
     this.#safariPermissionButton = shadow.querySelector(
       "#safari-request-permissions"
@@ -418,7 +454,12 @@ export class MigrationWizard extends HTMLElement {
 
   requestState() {
     this.dispatchEvent(
-      new CustomEvent("MigrationWizard:RequestState", { bubbles: true })
+      new CustomEvent("MigrationWizard:RequestState", {
+        bubbles: true,
+        detail: {
+          migratorKey: this.getAttribute("migrator-key"),
+        },
+      })
     );
   }
 
@@ -476,6 +517,12 @@ export class MigrationWizard extends HTMLElement {
 
   get #dialogMode() {
     return this.hasAttribute("dialog-mode");
+  }
+
+  get #historyMaxAgeInDays() {
+    return this.#historyRange.value == "all"
+      ? null
+      : Number(this.#historyRange.value);
   }
 
   #ensureSelectionDropdown() {
@@ -568,6 +615,7 @@ export class MigrationWizard extends HTMLElement {
         }
       }
     }
+    this.#historyRange.value = "all";
     let selectAll = this.#shadowRoot.querySelector("#select-all").control;
     selectAll.checked = true;
 
@@ -723,7 +771,9 @@ export class MigrationWizard extends HTMLElement {
       let panelItem = this.#browserProfileSelectorList.querySelector(
         `panel-item[key="${state.migratorKey}"]`
       );
-      this.#onBrowserProfileSelectionChanged(panelItem);
+      if (panelItem) {
+        this.#onBrowserProfileSelectionChanged(panelItem);
+      }
     }
 
     let fileImportErrorMessageEl = selectionPage.querySelector(
@@ -1136,6 +1186,8 @@ export class MigrationWizard extends HTMLElement {
    * @property {string[]} resourceTypes
    *   An array of resource types that the user is attempted to import. These
    *   strings should be from MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.
+   * @property {number|null} [historyMaxAgeInDays]
+   *   The chosen range, or null for all available history. Omitted for automatic imports.
    * @property {boolean} hasPermissions
    *   True if this MigrationWizardChild told us that the associated
    *   MigratorBase subclass for the key has enough permission to read
@@ -1203,7 +1255,7 @@ export class MigrationWizard extends HTMLElement {
       }
     }
 
-    return {
+    let details = {
       key,
       type,
       profile,
@@ -1212,6 +1264,14 @@ export class MigrationWizard extends HTMLElement {
       expandedDetails: this.#expandedDetails,
       autoMigration: false,
     };
+    if (
+      resourceTypes.includes(
+        MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.HISTORY
+      )
+    ) {
+      details.historyMaxAgeInDays = this.#historyMaxAgeInDays;
+    }
+    return details;
   }
 
   /**
@@ -1263,6 +1323,10 @@ export class MigrationWizard extends HTMLElement {
    * how many resources are checked
    */
   async #displaySelectedResources() {
+    let historyLabel = this.#resourceTypeList.querySelector("#history");
+    this.#historyRange.closest("label").hidden = historyLabel.hidden;
+    this.#historyRange.disabled = !historyLabel.control.checked;
+    let days = this.#historyRange.disabled ? null : this.#historyMaxAgeInDays;
     let resourceTypeLabels = this.#resourceTypeList.querySelectorAll(
       "label:not([hidden])[data-resource-type]"
     );
@@ -1287,6 +1351,8 @@ export class MigrationWizard extends HTMLElement {
         "migration-list-autofill-label",
       [MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.PAYMENT_METHODS]:
         "migration-list-payment-methods-label",
+      [MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.COOKIES]:
+        "migration-list-cookies-label",
     };
 
     if (MigrationWizardConstants.USES_FAVORITES.includes(key)) {
@@ -1296,8 +1362,14 @@ export class MigrationWizard extends HTMLElement {
     }
 
     let resourceTypes = Object.keys(resourceTypeToLabelIDs);
-    let labelIds = Object.values(resourceTypeToLabelIDs).map(id => {
-      return { id };
+    let labelIds = resourceTypes.map(type => {
+      if (
+        type == MigrationWizardConstants.DISPLAYED_RESOURCE_TYPES.HISTORY &&
+        days
+      ) {
+        return { id: "migration-list-history-days-label", args: { days } };
+      }
+      return { id: resourceTypeToLabelIDs[type] };
     });
     let labels = await document.l10n.formatValues(labelIds);
     let resourceTypeLabelMapping = new Map();
@@ -1341,7 +1413,7 @@ export class MigrationWizard extends HTMLElement {
         selectedDataHeader,
         "migration-no-selected-data-label"
       );
-    } else if (checkedResources < totalResources) {
+    } else if (checkedResources < totalResources || days) {
       document.l10n.setAttributes(
         selectedDataHeader,
         "migration-selected-data-label"

@@ -854,7 +854,7 @@ async function GetHistoryResource(aProfileFolder) {
   return {
     type: MigrationUtils.resourceTypes.HISTORY,
 
-    migrate(aCallback) {
+    migrate(aCallback, historyMaxAgeInDays) {
       (async function () {
         const LIMIT = Services.prefs.getIntPref(
           "browser.migrate.chrome.history.limit"
@@ -862,12 +862,16 @@ async function GetHistoryResource(aProfileFolder) {
 
         let query =
           "SELECT url, title, last_visit_time, typed_count FROM urls WHERE hidden = 0";
-        let maxAge = lazy.ChromeMigrationUtils.dateToChromeTime(
-          Date.now() - MigrationUtils.HISTORY_MAX_AGE_IN_MILLISECONDS
-        );
-        query += " AND last_visit_time > " + maxAge;
+        let cutoff = MigrationUtils.getHistoryCutoff(historyMaxAgeInDays);
+        // Chrome also stores unvisited URLs with a zero timestamp.
+        let minimumVisitTime =
+          cutoff === null
+            ? 0
+            : lazy.ChromeMigrationUtils.dateToChromeTime(cutoff);
+        query += " AND last_visit_time > " + minimumVisitTime;
 
-        if (LIMIT) {
+        // The legacy row cap would silently truncate the wizard's chosen range.
+        if (LIMIT && historyMaxAgeInDays === undefined) {
           query += " ORDER BY last_visit_time DESC LIMIT " + LIMIT;
         }
 
@@ -887,6 +891,10 @@ async function GetHistoryResource(aProfileFolder) {
         let pageInfos = [];
         let fallbackVisitDate = new Date();
         for (let row of rows) {
+          if (pageInfos.length === 2000) {
+            await MigrationUtils.insertVisitsWrapper(pageInfos);
+            pageInfos = [];
+          }
           try {
             // if having typed_count, we changes transition type to typed.
             let transition = lazy.PlacesUtils.history.TRANSITIONS.LINK;

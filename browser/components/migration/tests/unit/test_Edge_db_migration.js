@@ -850,4 +850,23 @@ add_task(async function () {
     Assert.equal(entry.url, unexpiredEntry.URL, "Should have the correct URL");
     Assert.ok(!!entry.visits.length, "Should have some visits");
   }
+
+  for (let [days, expected] of [
+    [365, false],
+    [null, true],
+  ]) {
+    await PlacesUtils.history.clear();
+    await new Promise(resolve => historyDBMigrator.migrate(resolve, days));
+    Assert.equal(
+      !!(await PlacesUtils.history.fetch(
+        expiredTypedURLsReferenceItems[0].URL
+      )),
+      expected,
+      "Only all history includes the 500-day-old visit"
+    );
+    Assert.ok(
+      await PlacesUtils.history.fetch(expiredTypedURLsReferenceItems[1].URL),
+      "Both ranges include the 300-day-old visit"
+    );
+  }
 });

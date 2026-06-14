@@ -206,6 +206,51 @@
         ok(!isHidden(details), "Details should be shown.");
       });
 
+      add_task(async function test_history_range() {
+        let range = gShadowRoot.querySelector("#history-range");
+        let history = gShadowRoot.querySelector("#history").control;
+        let selectAll = gShadowRoot.querySelector("#select-all").control;
+        async function update(action) {
+          let updated = BrowserTestUtils.waitForEvent(gWiz, "MigrationWizard:ResourcesUpdated");
+          action();
+          await updated;
+        }
+
+        for (let showImportAll of [false, true]) {
+          await update(() => gWiz.setState({
+            page: MigrationWizardConstants.PAGES.SELECTION,
+            migrators: [MIGRATOR_PROFILE_INSTANCES[1]],
+            showImportAll,
+          }));
+          gShadowRoot.querySelector("details").open = true;
+          ok(!isHidden(range) && !range.disabled, "Can choose a history range");
+          is(range.value, "all", "Default to all available history");
+          for (let days of [7, 30, 90, 180, 365]) {
+            await update(() => {
+              range.value = days;
+              range.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            ok(history.checked && selectAll.checked, "Range changes preserve resource selection");
+            ok(gShadowRoot.querySelector(".selected-data").textContent.includes(days),
+               "Summary includes the chosen range");
+            is(gShadowRoot.querySelector(".selected-data-header").dataset.l10nId,
+               "migration-selected-data-label", "Limited history is not all available data");
+          }
+          await update(() => history.click());
+          ok(range.disabled, "Unchecking history disables the range");
+          await update(() => selectAll.click());
+          ok(!range.disabled, "Selecting all re-enables the range");
+          is(range.value, "365", "Toggling history preserves the choice");
+        }
+
+        await update(() => gWiz.setState({
+          page: MigrationWizardConstants.PAGES.SELECTION,
+          migrators: [{ ...MIGRATOR_PROFILE_INSTANCES[1], resourceTypes: ["BOOKMARKS"] }],
+          showImportAll: false,
+        }));
+        ok(isHidden(range), "No range when history is unavailable");
+      });
+
       /**
        * Tests the migration wizard with no resources
        */

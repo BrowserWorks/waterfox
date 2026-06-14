@@ -23,6 +23,7 @@ export const MigrationWizardConstants = Object.freeze({
       "safari-password-permission-pre-sequoia",
     SAFARI_PASSWORD_PERMISSION: "safari-password-permission",
     CHROME_WINDOWS_PASSWORD_PERMISSION: "chrome-windows-password-permission",
+    FIREFOX_PASSWORD_PERMISSION: "firefox-password-permission",
     NO_BROWSERS_FOUND: "no-browsers-found",
   }),
 
@@ -63,6 +64,8 @@ export const MigrationWizardConstants = Object.freeze({
     SESSION: "SESSION",
     OTHERDATA: "OTHERDATA",
   }),
+
+  HISTORY_RANGES_IN_DAYS: Object.freeze([7, 30, 90, 180, 365]),
 
   DISPLAYED_FILE_RESOURCE_TYPES: Object.freeze({
     // When migrating passwords from a file, we first show the progress

@@ -346,9 +346,9 @@ Bookmarks.prototype = {
 
 async function GetHistoryResource() {
   let dbPath = FileUtils.getDir("ULibDir", ["Safari", "History.db"]).path;
-  let maxAge = msToNSDate(
-    Date.now() - MigrationUtils.HISTORY_MAX_AGE_IN_MILLISECONDS
-  );
+  let historySource = `FROM history_items JOIN history_visits
+    ON history_items.id = history_visits.history_item
+    WHERE history_visits.visit_time IS NOT NULL`;
 
   // If we have read access to the Safari profile directory, check to
   // see if there's any history to import. If we can't access the profile
@@ -367,20 +367,13 @@ async function GetHistoryResource() {
   }
 
   if (canReadHistory) {
-    let countQuery = `
-      SELECT COUNT(*)
-      FROM history_items LEFT JOIN history_visits
-      ON history_items.id = history_visits.history_item
-      WHERE history_visits.visit_time > ${maxAge}
-      LIMIT 1;`;
-
-    let countResult = await MigrationUtils.getRowsFromDBWithoutLocks(
+    let visits = await MigrationUtils.getRowsFromDBWithoutLocks(
       dbPath,
       "Safari history",
-      countQuery
+      `SELECT 1 ${historySource} LIMIT 1`
     );
 
-    if (!countResult[0].getResultByName("COUNT(*)")) {
+    if (!visits.length) {
       return null;
     }
   }
@@ -390,30 +383,33 @@ async function GetHistoryResource() {
       history_items.url as history_url,
       history_visits.title as history_title,
       history_visits.visit_time as history_time
-    FROM history_items LEFT JOIN history_visits
-    ON history_items.id = history_visits.history_item
-    WHERE history_visits.visit_time > ${maxAge};`;
+    ${historySource}`;
 
   return {
     type: MigrationUtils.resourceTypes.HISTORY,
 
-    async migrate(callback) {
-      callback(await this._migrate());
+    async migrate(callback, historyMaxAgeInDays) {
+      callback(await this._migrate(historyMaxAgeInDays));
     },
 
-    async _migrate() {
+    async _migrate(historyMaxAgeInDays) {
+      let cutoff = MigrationUtils.getHistoryCutoff(historyMaxAgeInDays);
+      let dateFilter =
+        cutoff === null
+          ? ""
+          : ` AND history_visits.visit_time > ${msToNSDate(cutoff)}`;
       let historyRows;
 
       try {
         historyRows = await MigrationUtils.getRowsFromDBWithoutLocks(
           dbPath,
           "Safari history",
-          selectQuery
+          selectQuery + dateFilter
         );
 
         if (!historyRows.length) {
-          console.log("No history found");
-          return false;
+          // A selected date range may legitimately exclude every visit.
+          return historyMaxAgeInDays != null;
         }
       } catch (ex) {
         console.error(ex);

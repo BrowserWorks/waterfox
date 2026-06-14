@@ -54,14 +54,10 @@ add_task(async function test_successful_migrations() {
     ]);
   });
 
-  // We should make sure that the migration.time_to_produce_migrator_list
-  // scalar was set, since we know that at least one migration wizard has
-  // been opened.
-  let scalars = TelemetryTestUtils.getProcessScalars("parent", false, false);
   Assert.greater(
-    scalars["migration.time_to_produce_migrator_list"],
+    Glean.migration.timeToProduceMigratorList.testGetValue(),
     0,
-    "Non-zero scalar value recorded for migration.time_to_produce_migrator_list"
+    "Recorded the time to produce the first migrator list"
   );
 
   // Scenario 2: Several resource types are available, but only 1
@@ -151,6 +147,87 @@ add_task(async function test_successful_migrations() {
     await wizardDone;
     assertQuantitiesShown(wizard, allResourceTypeStrs);
   });
+});
+
+function stubHistoryMigration(sandbox) {
+  let migrator = new InternalTestingProfileMigrator();
+  let migrateHistory = sinon.spy(callback => callback(true));
+  sandbox
+    .stub(migrator, "getResources")
+    .resolves([
+      { type: MigrationUtils.resourceTypes.HISTORY, migrate: migrateHistory },
+    ]);
+  sandbox
+    .stub(MigrationUtils, "availableMigratorKeys")
+    .get(() => [InternalTestingProfileMigrator.key]);
+  sandbox.stub(MigrationUtils, "getMigrator").resolves(migrator);
+  return migrateHistory;
+}
+
+add_task(async function test_history_range_per_import() {
+  const pref = "browser.migrate.history.maxAgeInDays";
+  await SpecialPowers.pushPrefEnv({
+    set: [
+      [pref, 12],
+      ["browser.migrate.interactions.history", true],
+    ],
+  });
+  let sandbox = sinon.createSandbox();
+  let migrateHistory = stubHistoryMigration(sandbox);
+  try {
+    for (let days of [30, null]) {
+      await withMigrationWizardDialog(async prefsWin => {
+        let wizard = prefsWin.document.querySelector("migration-wizard");
+        let shadow = wizard.openOrClosedShadowRoot;
+        await new Promise(resolve => prefsWin.requestAnimationFrame(resolve));
+        let range = shadow.querySelector("#history-range");
+        Assert.equal(range.value, "all", "Each import starts with all history");
+        if (days) {
+          if (!shadow.querySelector("details").open) {
+            shadow.querySelector("summary").click();
+          }
+          range.value = days;
+          range.dispatchEvent(new prefsWin.Event("change", { bubbles: true }));
+        }
+        let done = BrowserTestUtils.waitForEvent(
+          wizard,
+          "MigrationWizard:DoneMigration"
+        );
+        EventUtils.synthesizeMouseAtCenter(
+          shadow.querySelector("#import"),
+          {},
+          prefsWin
+        );
+        await done;
+        Assert.strictEqual(
+          migrateHistory.lastCall.args[1],
+          days,
+          "Range reached the history resource"
+        );
+        let message = shadow.querySelector(
+          '.resource-progress-group[data-resource-type="HISTORY"] .message-text'
+        );
+        let expected = days
+          ? await prefsWin.document.l10n.formatValue(
+              "migration-wizard-progress-success-history",
+              { maxAgeInDays: days }
+            )
+          : "All available history";
+        await TestUtils.waitForCondition(
+          () => message.textContent == expected,
+          "Progress shows the selected range"
+        );
+        Assert.equal(
+          Services.prefs.getIntPref(pref),
+          12,
+          "Global history preference unchanged"
+        );
+      });
+    }
+  } finally {
+    sandbox.restore();
+    await SpecialPowers.popPrefEnv();
+  }
 });
 
 /**

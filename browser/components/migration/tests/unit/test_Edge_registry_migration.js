@@ -80,4 +80,23 @@ add_task(async function test_Edge_history_past_max_days() {
     Assert.equal(entry.url, unexpiredEntry[0], "Should have the correct URL");
     Assert.ok(!!entry.visits.length, "Should have some visits");
   }
+
+  for (let [days, expected] of [
+    [365, false],
+    [null, true],
+  ]) {
+    await PlacesUtils.history.clear();
+    await new Promise(resolve =>
+      registryTypedHistoryMigrator.migrate(resolve, days)
+    );
+    Assert.equal(
+      !!(await PlacesUtils.history.fetch(EXPIRED_VISITS[0][0])),
+      expected,
+      "Only all history includes the 500-day-old visit"
+    );
+    Assert.ok(
+      await PlacesUtils.history.fetch(EXPIRED_VISITS[2][0]),
+      "Both ranges include the 300-day-old visit"
+    );
+  }
 });
