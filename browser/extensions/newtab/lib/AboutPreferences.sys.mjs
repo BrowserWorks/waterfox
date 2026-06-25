@@ -101,6 +101,9 @@ const PREFS_FOR_SETTINGS = () => {
     },
     {
       id: "support-firefox",
+      shouldHidePref: Services.prefs.prefIsLocked(
+        "browser.newtabpage.activity-stream.showSponsoredCheckboxes"
+      ),
       pref: {
         feed: "showSponsoredCheckboxes",
         titleString: "home-prefs-support-firefox-header",
@@ -1424,6 +1427,10 @@ export class AboutPreferences {
       id: "supportFirefox",
       pref: "browser.newtabpage.activity-stream.showSponsoredCheckboxes",
       deps: ["sponsoredShortcuts", "sponsoredStories", ...firefoxHomeDeps],
+      visible: () =>
+        !Services.prefs.prefIsLocked(
+          "browser.newtabpage.activity-stream.showSponsoredCheckboxes"
+        ),
       disabled: deps => !firefoxHomeActive(deps),
       onUserChange(value, { sponsoredShortcuts, sponsoredStories }) {
         // When supportFirefox changes, automatically update child preferences to match
