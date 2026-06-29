@@ -3,6 +3,33 @@
 
 "use strict";
 
+async function forEachWaterfoxStyle(task) {
+  const { WaterfoxBrowserStyle } = ChromeUtils.importESModule(
+    "resource:///modules/WaterfoxBrowserStyle.sys.mjs"
+  );
+  for (const [style, prefs] of Object.entries(WaterfoxBrowserStyle.PRESETS)) {
+    await SpecialPowers.pushPrefEnv({
+      set: [
+        ["browser.theme.waterfox.chromeSheet", 0],
+        ["browser.theme.waterfox.browserStyle", style],
+        ["browser.nova.enabled", style == "nova"],
+        ...Object.entries(prefs),
+      ],
+    });
+    try {
+      // pushPrefEnv resolves before the preset's -moz-pref media queries refresh.
+      await new Promise(resolve =>
+        window.requestAnimationFrame(() =>
+          window.requestAnimationFrame(resolve)
+        )
+      );
+      await task(style);
+    } finally {
+      await SpecialPowers.popPrefEnv();
+    }
+  }
+}
+
 async function readWaterfoxStyleSheets(url, seen = new Set()) {
   if (seen.has(url)) {
     return "";
