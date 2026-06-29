@@ -2058,8 +2058,13 @@
 
 /*= Selected Tab - Color like toolbar ========================================*/
 @media -moz-pref("browser.theme.waterfox.browserStyle", "photon") and (-moz-pref("userChrome.tab.color_like_toolbar")) {
-  :root {
+  :root:not([lwtheme]),
+  :root[theme-effective-id="waterfox-dynamic-theme@browserworks.org"] {
     --tab-background-color-selected: var(--toolbar-background-color) !important;
+    #TabsToolbar #firefox-view-button[open] > .toolbarbutton-icon,
+    .tab-background:is([selected], [multiselected]) {
+      background-color: var(--tab-background-color-selected) !important;
+    }
   }
   @media (-moz-platform: windows) and (-moz-windows-mica) {
     :root:not([lwtheme], [builtintheme]) {
@@ -2070,10 +2075,6 @@
     :root:not([lwtheme], [builtintheme]) :is(#nav-bar, #PersonalToolbar) {
       background-color: var(--uc-photon-mica-toolbar-background) !important;
     }
-  }
-  #TabsToolbar #firefox-view-button[open] > .toolbarbutton-icon,
-  .tab-background:is([selected], [multiselected]) {
-    background-color: var(--tab-background-color-selected) !important;
   }
   :root:is(:-moz-lwtheme, [lwtheme]) #pinned-tabs-container > .tabbrowser-tab > .tab-stack > .tab-background[selected],
   :root:is(:-moz-lwtheme, [lwtheme]) #tabbrowser-tabs:not([movingtab]) > #pinned-tabs-container > .tabbrowser-tab > .tab-stack > .tab-background[selected],
@@ -2097,16 +2098,18 @@
     > .tab-background[selected] {
     /* Original: linear-gradient(var(--lwt-selected-tab-background-color, transparent), var(--lwt-selected-tab-background-color, transparent)), linear-gradient(var(--toolbar-bgcolor, var(--toolbar-background-color)), var(--toolbar-bgcolor, var(--toolbar-background-color))), var(--lwt-header-image, none)
      */
-    background-image:
-      linear-gradient(transparent, transparent),
-      linear-gradient(var(--tab-background-color-selected), var(--tab-background-color-selected)),
-      var(--lwt-header-image, none) !important;
-    background-position:
-      0,
-      0,
-      right top;
-    background-attachment: scroll, scroll, fixed;
-    background-repeat: repeat-x, repeat-x, no-repeat !important;
+    :root[theme-effective-id="waterfox-dynamic-theme@browserworks.org"] & {
+      background-image:
+        linear-gradient(transparent, transparent),
+        linear-gradient(var(--tab-background-color-selected), var(--tab-background-color-selected)),
+        var(--lwt-header-image, none) !important;
+      background-position:
+        0,
+        0,
+        right top;
+      background-attachment: scroll, scroll, fixed;
+      background-repeat: repeat-x, repeat-x, no-repeat !important;
+    }
   }
   @media -moz-pref("userChrome.theme.transparent.frame") {
     :root:not([lwtheme-image]):is(:-moz-lwtheme, [lwtheme]) #pinned-tabs-container > .tabbrowser-tab > .tab-stack > .tab-background[selected],
@@ -2139,15 +2142,17 @@
       > .tabbrowser-tab
       > .tab-stack
       > .tab-background[selected] {
-      background-image:
-        linear-gradient(transparent, transparent),
-        linear-gradient(var(--tab-background-color-selected), var(--tab-background-color-selected)),
-        var(--lwt-additional-images, none) !important;
-      background-repeat: repeat-x, repeat-x, var(--lwt-background-tiling) !important;
-      background-position:
-        0 0,
-        0 0,
-        var(--lwt-background-alignment) !important;
+      :root[theme-effective-id="waterfox-dynamic-theme@browserworks.org"] & {
+        background-image:
+          linear-gradient(transparent, transparent),
+          linear-gradient(var(--tab-background-color-selected), var(--tab-background-color-selected)),
+          var(--lwt-additional-images, none) !important;
+        background-repeat: repeat-x, repeat-x, var(--lwt-background-tiling) !important;
+        background-position:
+          0 0,
+          0 0,
+          var(--lwt-background-alignment) !important;
+      }
     }
   }
 }
