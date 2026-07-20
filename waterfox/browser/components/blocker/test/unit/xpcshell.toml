@@ -14,3 +14,5 @@ firefox-appdir = "browser"
 ["test_list_resolution.js"]
 
 ["test_list_write_serialization.js"]
+
+["test_waterfox_unbreak.js"]

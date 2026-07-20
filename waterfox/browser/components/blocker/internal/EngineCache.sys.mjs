@@ -3,7 +3,10 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import { ListStore } from "resource:///modules/internal/ListStore.sys.mjs";
-import { ListCatalog } from "resource:///modules/internal/ListCatalog.sys.mjs";
+import {
+  ListCatalog,
+  WATERFOX_UNBREAK_DESCRIPTOR,
+} from "resource:///modules/internal/ListCatalog.sys.mjs";
 
 const ENGINE_CACHE_NAME_RE = /^adblock-engine\..+\.cache$/;
 const CACHE_META_NAME_RE = /^cache-meta\..+\.json$/;
@@ -58,36 +61,36 @@ async function clearCacheFiles() {
   }
 }
 
-function computeListsHash(descriptors, listRecords) {
-  const makeRecordKey = (url, filename) => JSON.stringify([url, filename]);
-  const byKey = new Map(
-    listRecords.map(record => [
-      makeRecordKey(record.url, record.filename),
-      record.text ?? "",
-    ])
-  );
-
+function computeListsHash(records) {
   const hasher = Cc["@mozilla.org/security/hash;1"].createInstance(
     Ci.nsICryptoHash
   );
   hasher.init(hasher.SHA256);
 
   const encoder = new TextEncoder();
-  for (const descriptor of descriptors) {
-    const descriptorTag = `${descriptor.url}\n${descriptor.filename}\n`;
-    const descriptorBytes = encoder.encode(descriptorTag);
-    hasher.update(descriptorBytes, descriptorBytes.length);
-
-    const content =
-      byKey.get(makeRecordKey(descriptor.url, descriptor.filename)) ?? "";
-    const contentBytes = encoder.encode(content);
-    hasher.update(contentBytes, contentBytes.length);
-
-    const sep = encoder.encode("\n---\n");
-    hasher.update(sep, sep.length);
+  for (const record of records) {
+    const content = encoder.encode(record.text ?? "");
+    const header = encoder.encode(
+      JSON.stringify([
+        record.url,
+        record.filename,
+        record.listOrigin,
+        record.permissionMask ?? 0,
+        content.length,
+      ])
+    );
+    hasher.update(header, header.length);
+    if (content.length) {
+      hasher.update(content, content.length);
+    }
   }
-
   return bytesToHex(hasher.finish(false));
+}
+
+// Startup can check the selected sources and their permissions before reading
+// any list text. Caches predating per-list permissions lack this hash.
+function computeDescriptorsHash(descriptors) {
+  return computeListsHash([...descriptors, WATERFOX_UNBREAK_DESCRIPTOR]);
 }
 
 async function readJSON(path, fallbackValue) {
@@ -148,11 +151,10 @@ export const EngineCache = {
     }
 
     const cacheMeta = await readJSON(cacheMetaPath(), null);
-    if (!cacheMeta?.listsHash) {
-      return false;
-    }
-
-    return computeListsHash(descriptors, listRecords) === cacheMeta.listsHash;
+    return (
+      cacheMeta?.descriptorsHash === computeDescriptorsHash(descriptors) &&
+      cacheMeta.listsHash === computeListsHash(listRecords)
+    );
   },
 
   async read() {
@@ -201,12 +203,14 @@ export const EngineCache = {
           ? serialized
           : new Uint8Array(serialized);
       const path = engineCachePath();
+      // An interrupted write must not pair new rules with the old permissions.
+      await IOUtils.remove(cacheMetaPath(), { ignoreAbsent: true });
       await IOUtils.write(path, bytes, atomicWriteOptions(path));
 
-      const listsHash = computeListsHash(descriptors, listRecords);
       await ListStore.writeJSON(cacheMetaPath(), {
         createdAt: new Date().toISOString(),
-        listsHash,
+        descriptorsHash: computeDescriptorsHash(descriptors),
+        listsHash: computeListsHash(listRecords),
       });
       return true;
     });
