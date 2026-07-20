@@ -16,6 +16,13 @@ const PREF_ENABLED_LISTS = "waterfox.blocker.enabledLists";
 const TRUSTED_SCRIPTLETS =
   Ci.nsIWaterfoxBlockerEngine.PERMISSION_TRUSTED_SCRIPTLETS;
 
+export const WATERFOX_UNBREAK_DESCRIPTOR = Object.freeze({
+  filename: "waterfox-unbreak.txt",
+  listOrigin: "waterfox-unbreak",
+  permissionMask: TRUSTED_SCRIPTLETS,
+  url: `${BUNDLED_FILTERS_BASE}waterfox-unbreak.txt`,
+});
+
 // Catalog data is immutable for the process, so a module cache is enough
 // and we don't need a state object on the service.
 let gCatalog = null;
