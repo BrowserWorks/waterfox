@@ -70,6 +70,7 @@ const lazy = XPCOMUtils.declareLazy({
   SharingUtils: "resource:///modules/SharingUtils.sys.mjs",
   SearchUIUtils: "moz-src:///browser/components/search/SearchUIUtils.sys.mjs",
   SearchUtils: "moz-src:///toolkit/components/search/SearchUtils.sys.mjs",
+
   UrlbarController:
     "moz-src:///browser/components/urlbar/UrlbarController.sys.mjs",
   UrlbarPrefs: "moz-src:///browser/components/urlbar/UrlbarPrefs.sys.mjs",
@@ -871,7 +872,17 @@ ${
       this._updateSearchModeUI(this.searchMode);
     }
 
-    let state = this.getBrowserState(this.window.gBrowser.selectedBrowser);
+    const browser = this.window.gBrowser.selectedBrowser;
+    let state = this.getBrowserState(browser);
+    const customNewTabURL = state.customNewTabURL;
+    if (
+      customNewTabURL &&
+      uri &&
+      uri.spec != "about:blank" &&
+      uri.spec != customNewTabURL
+    ) {
+      delete state.customNewTabURL;
+    }
     this.#handlePersistedSearchTerms({
       state,
       uri,
@@ -957,6 +968,19 @@ ${
 
     if (this.focused && value != previousUntrimmedValue) {
       if (
+        isSameDocument &&
+        valid &&
+        customNewTabURL &&
+        previousUntrimmedValue === "" &&
+        previousSelectionEnd === 0 &&
+        this.userTypedValue === null &&
+        customNewTabURL === this.window.BROWSER_NEW_TAB_URL &&
+        customNewTabURL === browser.contentPrincipal?.spec &&
+        customNewTabURL === uri.prePath + uri.filePath
+      ) {
+        // The custom new-tab page revealed its URL before the first keystroke.
+        this.setSelectionRange(0, this.value.length);
+      } else if (
         previousSelectionStart != previousSelectionEnd &&
         value.substring(previousSelectionStart, previousSelectionEnd) ===
           previousUntrimmedValue.substring(
@@ -5593,6 +5617,7 @@ ${
     }
 
     let state = this.getBrowserState(this.window.gBrowser.selectedBrowser);
+    delete state.customNewTabURL;
     if (
       state.persist?.shouldPersist &&
       this.value !== state.persist.searchTerms
