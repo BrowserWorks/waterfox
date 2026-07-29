@@ -6162,6 +6162,19 @@
       return closedCount;
     }
 
+    getUnloadableTabs(tabs, { excludePinned = false } = {}) {
+      // On-demand session tabs can have a browser panel before they restore.
+      return tabs.filter(
+        tab =>
+          !tab.closing &&
+          !(excludePinned && tab.pinned) &&
+          tab.linkedPanel &&
+          !tab.hasAttribute("pending") &&
+          tab.linkedBrowser?.isConnected &&
+          tab.linkedBrowser.isRemoteBrowser
+      );
+    }
+
     async explicitUnloadTabs(tabs) {
       let unloadBlocked = await this.runBeforeUnloadForTabs(tabs);
       if (unloadBlocked) {
@@ -6176,7 +6189,9 @@
         // any tab that is already unloaded.
         unloadSelectedTab = true;
         let tabsToExclude = tabs.concat(
-          this.tabContainer.allTabs.filter(tab => !tab.linkedPanel)
+          this.tabContainer.allTabs.filter(
+            tab => !tab.linkedPanel || tab.hasAttribute("pending")
+          )
         );
         for (const tab of tabs) {
           if (tab.splitview) {
@@ -10496,11 +10511,7 @@ var TabContextMenu = {
       !this.multiselected;
     let unloadTabItem = document.getElementById("context_unloadTab");
     if (gBrowser._unloadTabInContextMenu) {
-      // linkedPanel is false if the tab is already unloaded
-      // Cannot unload about: pages, etc., so skip browsers that are not remote
-      let unloadableTabs = this.contextTabs.filter(
-        t => t.linkedPanel && t.linkedBrowser?.isRemoteBrowser
-      );
+      let unloadableTabs = gBrowser.getUnloadableTabs(this.contextTabs);
       unloadTabItem.hidden = unloadableTabs.length === 0;
       unloadTabItem.setAttribute(
         "data-l10n-args",
@@ -10603,9 +10614,14 @@ var TabContextMenu = {
       this.contextTab.hasAttribute("customizemode");
 
     // Only one of "Duplicate Tab"/"Duplicate Tabs" should be visible.
-    document.getElementById("context_duplicateTab").hidden = this.multiselected;
+    let duplicateTabEnabled = Services.prefs.getBoolPref(
+      "browser.tabs.duplicateTab",
+      true
+    );
+    document.getElementById("context_duplicateTab").hidden =
+      this.multiselected || !duplicateTabEnabled;
     document.getElementById("context_duplicateTabs").hidden =
-      !this.multiselected;
+      !this.multiselected || !duplicateTabEnabled;
 
     let closeTabsToTheStartItem = document.getElementById(
       "context_closeTabsToTheStart"
@@ -10895,7 +10911,10 @@ var TabContextMenu = {
   },
 
   explicitUnloadTabs() {
-    gBrowser.explicitUnloadTabs(this.contextTabs);
+    let tabs = gBrowser.getUnloadableTabs(this.contextTabs);
+    if (tabs.length) {
+      gBrowser.explicitUnloadTabs(tabs);
+    }
   },
 
   moveTabsToNewGroup() {
