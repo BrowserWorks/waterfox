@@ -1,6 +1,10 @@
 /* Any copyright is dedicated to the Public Domain.
    http://creativecommons.org/publicdomain/zero/1.0/ */
 
+const { sinon } = ChromeUtils.importESModule(
+  "resource://testing-common/Sinon.sys.mjs"
+);
+
 async function openTabMenuFor(tab) {
   let tabMenu = tab.ownerDocument.getElementById("tabContextMenu");
 
@@ -86,6 +90,10 @@ add_task(async function test_unload_selected_and_one_other_tab() {
     "Wait for Tab3 to be unloaded"
   );
 
+  updateTabContextMenu(tab3);
+  ok(menuItemUnload.hidden, "Unload Tab is hidden after unloading Tab3");
+  ok(!tab3.linkedPanel, "Opening the menu did not reload Tab3");
+
   await BrowserTestUtils.switchTab(gBrowser, tab3);
   await TestUtils.waitForCondition(
     () => tab3.linkedPanel,
@@ -95,6 +103,121 @@ add_task(async function test_unload_selected_and_one_other_tab() {
   await BrowserTestUtils.removeTab(tab3);
   await BrowserTestUtils.removeTab(tab2);
   await BrowserTestUtils.removeTab(tab1);
+});
+
+add_task(async function test_pending_session_tab_with_panel() {
+  await SpecialPowers.pushPrefEnv({
+    set: [
+      ["browser.tabs.unloadTabInContextMenu", true],
+      ["browser.sessionstore.restore_on_demand", true],
+      ["browser.sessionstore.restore_tabs_lazily", false],
+    ],
+  });
+  let win = await BrowserTestUtils.openNewBrowserWindow();
+  try {
+    let restored = BrowserTestUtils.waitForEvent(win, "SSWindowRestored");
+    SessionStore.setWindowState(
+      win,
+      JSON.stringify({
+        windows: [
+          {
+            selected: 1,
+            tabs: [
+              { entries: [{ url: "https://example.com/loaded" }] },
+              { entries: [{ url: "https://example.com/pending" }] },
+            ],
+          },
+        ],
+      }),
+      true
+    );
+    await restored;
+    let [loaded, pending] = win.gBrowser.tabs;
+    ok(
+      pending.linkedPanel && pending.linkedBrowser.isRemoteBrowser,
+      "Remote panel exists"
+    );
+    ok(pending.hasAttribute("pending"), "The session tab is still pending");
+    let menu = await openTabMenuFor(pending);
+    let item = win.document.getElementById("context_unloadTab");
+    ok(item.hidden, "Unload Tab is hidden for a pending tab with a panel");
+    let hidden = BrowserTestUtils.waitForPopupEvent(menu, "hidden");
+    menu.hidePopup();
+    await hidden;
+
+    win.gBrowser.selectedTabs = [loaded, pending];
+    menu = await openTabMenuFor(pending);
+    is(
+      win.document.l10n.getAttributes(item).args.tabCount,
+      1,
+      "The pending panel does not count in a mixed selection"
+    );
+    let discarded = BrowserTestUtils.waitForEvent(
+      loaded,
+      "TabBrowserDiscarded"
+    );
+    menu.activateItem(item);
+    await discarded;
+    ok(
+      pending.hasAttribute("pending"),
+      "Unloading did not activate the pending tab"
+    );
+  } finally {
+    await BrowserTestUtils.closeWindow(win);
+    await SpecialPowers.popPrefEnv();
+  }
+});
+
+add_task(async function test_unload_mixed_selection() {
+  await SpecialPowers.pushPrefEnv({
+    set: [["browser.tabs.unloadTabInContextMenu", true]],
+  });
+
+  let [loaded, discarded] = await addBrowserTabs(2);
+  let lazyTab = BrowserTestUtils.addTab(gBrowser, "https://example.com/lazy", {
+    createLazyBrowser: true,
+    skipAnimation: true,
+  });
+  let item = document.getElementById("context_unloadTab");
+  let unload = sinon.spy(gBrowser, "explicitUnloadTabs");
+  try {
+    await BrowserTestUtils.switchTab(gBrowser, loaded);
+    await gBrowser.prepareDiscardBrowser(discarded);
+    ok(gBrowser.discardBrowser(discarded), "Discarded a background tab");
+    ok(lazyTab.hasAttribute("pending"), "The session tab is pending");
+    updateTabContextMenu(lazyTab);
+    ok(item.hidden, "Unload Tab is hidden for a lazy session tab");
+    ok(!lazyTab.linkedPanel, "Opening the menu left the session tab lazy");
+
+    gBrowser.selectedTabs = [loaded, discarded, lazyTab];
+    let menu = await openTabMenuFor(lazyTab);
+    is(TabContextMenu.contextTabs.length, 3, "All three tabs are selected");
+    ok(!item.hidden, "Unload Tab is visible for a mixed selection");
+    is(
+      document.l10n.getAttributes(item).args.tabCount,
+      1,
+      "Only one tab counts"
+    );
+    let hidden = BrowserTestUtils.waitForPopupEvent(menu, "hidden");
+    menu.activateItem(item);
+    await hidden;
+    await unload.firstCall.returnValue;
+    Assert.deepEqual(
+      unload.firstCall.args[0],
+      [loaded],
+      "Only unload the loaded tab"
+    );
+    ok(!loaded.linkedPanel, "The loaded tab was unloaded");
+    ok(
+      !discarded.linkedPanel && !lazyTab.linkedPanel,
+      "Both other tabs stayed unloaded"
+    );
+  } finally {
+    unload.restore();
+    await BrowserTestUtils.removeTab(lazyTab);
+    await BrowserTestUtils.removeTab(discarded);
+    await BrowserTestUtils.removeTab(loaded);
+  }
 });
 
 add_task(async function test_unload_one_unselected_tab() {
@@ -432,6 +555,20 @@ add_task(
     updateTabContextMenu(tab1);
     ok(menuItemUnload.hidden, "Unload Tab is hidden");
 
+    let lazyTab = BrowserTestUtils.addTab(gBrowser, "https://example.com/", {
+      createLazyBrowser: true,
+    });
+    await BrowserTestUtils.switchTab(gBrowser, tab1);
+    gBrowser.selectedTabs = [tab1, lazyTab];
+    updateTabContextMenu(lazyTab);
+    ok(menuItemUnload.hidden, "A non-remote and a lazy tab cannot be unloaded");
+    is(
+      document.l10n.getAttributes(menuItemUnload).args.tabCount,
+      0,
+      "No eligible tabs"
+    );
+
+    await BrowserTestUtils.removeTab(lazyTab);
     await BrowserTestUtils.removeTab(tab1);
   }
 );
