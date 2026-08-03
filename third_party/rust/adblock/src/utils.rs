@@ -24,9 +24,12 @@ pub fn to_short_hash(hash: Hash) -> ShortHash {
     hash as ShortHash
 }
 
+/// Characters that form a token. `%` is a separator so percent-encoded paths
+/// like `%2Faymt%2Faa%2F%3F` yield interior tokens (`2faymt`, `2faa`) instead of
+/// one last-token that `skip_last_token` would drop into the fallback bucket.
 #[inline]
 fn is_allowed_filter(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '%'
+    ch.is_alphanumeric()
 }
 
 /// A fixed-size array-like vector of hashes with maximum capacity of 256.
@@ -79,12 +82,6 @@ fn fast_tokenizer_no_regex(
 
 pub(crate) fn tokenize_pooled(pattern: &str, tokens_buffer: &mut TokensBuffer) {
     fast_tokenizer_no_regex(pattern, &is_allowed_filter, false, false, tokens_buffer);
-}
-
-pub fn tokenize(pattern: &str) -> Vec<Hash> {
-    let mut tokens_buffer = TokensBuffer::default();
-    tokenize_to(pattern, &mut tokens_buffer);
-    tokens_buffer.into_iter().collect()
 }
 
 pub(crate) fn tokenize_to(pattern: &str, tokens_buffer: &mut TokensBuffer) {

@@ -7,26 +7,47 @@
 namespace fb;
 
 table NetworkFilter {
-  mask: uint32;  // NetworkFilterMask (network.rs)
+  // NetworkFilterMask (network.rs).
+  // Default = DEFAULT_OPTIONS | IS_HOSTNAME_ANCHOR | IS_RIGHT_ANCHOR | FROM_DOCUMENT
+  // (the most common mask, covering ~50% of filters).
+  mask: uint32 = 540221439;  // 0x20331FFF
 
-  /// These arrays contain sorted (ascending) indices in the |unique_domains_hashes|
-  /// instead of the hashes themselves. This approach saves memory, as there
-  /// typically aren’t many unique hashes
+  /// These arrays store domain IDs in ascending order to save space.
+  /// See |Engine.unique_domains_values|.
   opt_domains: [uint32];
   opt_not_domains: [uint32];
 
-  patterns: [string];
+  /// Destination hostname restrictions from `$to=`.
+  /// Storage mirrors |opt_domains| and |opt_not_domains|.
+  opt_to_domains: [uint32];
+  opt_not_to_domains: [uint32];
+
+  // A union-like storage for pattern. Prefer |single_pattern| where
+  // possible for performance concerns.
+  single_pattern: string;
+  multi_patterns: [string];
+
   modifier_option: string;
   hostname: string;
 
-  tag: string;
-
+  // Debug mode only
   raw_line: string;
+  source_index: uint32 = 4294967295; // 0xFFFFFFFF
+  line_number: uint32 = 4294967295;  // 0xFFFFFFFF
 }
 
 table NetworkFilterList {
+  /// Pattern / hostname / catch-all token buckets.
   filter_map_index: [uint32] (required);
   filter_map_values: [NetworkFilter] (required);
+
+  /// `$domain=` / `$from=` token buckets.
+  opt_domains_map_index: [uint32] (required);
+  opt_domains_map_values: [NetworkFilter] (required);
+
+  /// `$to=` token buckets.
+  opt_to_domains_map_index: [uint32] (required);
+  opt_to_domains_map_values: [NetworkFilter] (required);
 }
 
 /// A table to store the most host-specific cosmetic rules.
@@ -84,23 +105,33 @@ table CosmeticFilters {
   complex_id_rules_values: [StringVector] (required);
 
   /// Simple hostname-specific hide rules, e.g. `example.com##.ad`.
-  /// Stored as a multi-map `hostname_hash` => `selector`.
+  /// Stored as a multi-map `hostname` => `selector`.
   /// Doesn't belong to HostnameSpecificRules for performance reasons.
-  hostname_hide_index: [uint64] (required);
+  hostname_hide_index: [string] (required);
   hostname_hide_values: [string] (required);
 
   /// Rules with a scriptlet to inject along with any arguments, e.g.
   /// `example.com##+js(acis, Number.isNan)`.
-  /// Stored as a multi-map `hostname_hash` => `script_plus_permission_byte`
+  /// Stored as a multi-map `hostname` => `script_plus_permission_byte`
   /// The content is the contents of the `+js(...)` syntax construct plus
   /// last byte stores permission to save memory.
   /// Doesn't belong to HostnameSpecificRules for performance reasons.
-  hostname_inject_script_index: [uint64] (required);
+  hostname_inject_script_index: [string] (required);
   hostname_inject_script_values: [string] (required);
 
-  /// A map to store the other host-specific cosmetic rules.
-  hostname_index: [uint64] (required);
+  /// A map `hostname` => `HostnameSpecificRules` to store the other
+  /// host-specific cosmetic rules.
+  hostname_index: [string] (required);
   hostname_values: [HostnameSpecificRules] (required);
+}
+
+table SourceInfo {
+  title: string;
+  homepage: string;
+  network_filter_count: int32;
+  cosmetic_filter_count: int32;
+  parse_error: int32;
+  invalid_lines: [string];
 }
 
 /// A root type containing a serialized Engine.
@@ -110,10 +141,15 @@ table Engine {
   /// The size must be NetworkFilterListId::Size.
   network_rules: [NetworkFilterList] (required);
 
-  /// Contains hashes for opt_(not)_domains. See opt_domains for details.
-  unique_domains_hashes: [uint64] (required);
+  /// Domain names and their IDs are stored in a hash table.
+  unique_domains_index: [string] (required);
+  unique_domains_values: [uint32] (required);
 
   cosmetic_filters: CosmeticFilters (required);
+
+  debug: bool;
+
+  source_info: [SourceInfo] (required);
 }
 
 root_type Engine;
