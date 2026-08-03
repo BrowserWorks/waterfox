@@ -149,16 +149,15 @@ impl<I: HashKey, V: Default + Clone> HashIndexBuilder<I, V> {
                 || (self.indexes[slot] == key && !allow_duplicates)
         });
 
-        if HashKey::is_empty(&self.indexes[slot]) {
+        let slot = if HashKey::is_empty(&self.indexes[slot]) {
             self.indexes[slot] = key;
-            self.values[slot] = value;
             self.size += 1;
-            self.maybe_increase_capacity();
-            (slot, &mut self.values[slot])
+            self.maybe_increase_capacity(slot)
         } else {
-            self.values[slot] = value;
-            (slot, &mut self.values[slot])
-        }
+            slot
+        };
+        self.values[slot] = value;
+        (slot, &mut self.values[slot])
     }
 
     fn capacity(&self) -> usize {
@@ -176,10 +175,10 @@ impl<I: HashKey, V: Default + Clone> HashIndexBuilder<I, V> {
         new_value
     }
 
-    fn maybe_increase_capacity(&mut self) {
+    fn maybe_increase_capacity(&mut self, inserted_slot: usize) -> usize {
         if self.size * 2 <= self.capacity() {
             // Use 50% load factor.
-            return;
+            return inserted_slot;
         }
 
         let new_capacity = (self.capacity() * 2).next_power_of_two();
@@ -188,15 +187,20 @@ impl<I: HashKey, V: Default + Clone> HashIndexBuilder<I, V> {
         self.indexes = vec![I::default(); new_capacity];
         self.values = vec![V::default(); new_capacity];
 
-        for (key, value) in old_indexes.into_iter().zip(old_values.into_iter()) {
+        let mut new_inserted_slot = inserted_slot;
+        for (old_slot, (key, value)) in old_indexes.into_iter().zip(old_values).enumerate() {
             if !HashKey::is_empty(&key) {
                 let slot = find_slot(&key, new_capacity, |slot| -> bool {
                     HashKey::is_empty(&self.indexes[slot])
                 });
                 self.indexes[slot] = key;
                 self.values[slot] = value;
+                if old_slot == inserted_slot {
+                    new_inserted_slot = slot;
+                }
             }
         }
+        new_inserted_slot
     }
 
     pub fn consume(value: Self) -> (Vec<I>, Vec<V>) {
@@ -209,10 +213,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn get_or_insert_returns_the_value_after_growth() {
+        let mut builder = HashIndexBuilder::default();
+        for (key, value) in [("k0", 1), ("k1", 2), ("k2", 3)] {
+            *builder.get_or_insert(key, 0) = value;
+        }
+
+        assert_eq!(builder.capacity(), 8);
+        for (key, value) in [("k0", 1), ("k1", 2), ("k2", 3)] {
+            assert_eq!(*builder.get_or_insert(key, 0), value, "{key}");
+        }
+    }
+
+    #[test]
     fn test_get_hash() {
         // Verify get_hash is stable.
         // If the value changes, update ADBLOCK_RUST_DAT_VERSION.
         let message = "If the value changes, update ADBLOCK_RUST_DAT_VERSION.";
-        assert_eq!(get_hash(&"adblock-rust"), 15102204115509201409, "{message}");
+        assert_eq!(get_hash(&"adblock-rust"), 5391703202028078439, "{message}");
     }
 }

@@ -51,9 +51,10 @@ class ContentClassifierEngineResult {
 class ContentClassifierRequest {
   friend class ContentClassifierEngine;
   nsCString mUrl;
-  nsCString mSchemelessSite;
-  nsCString mSourceSchemelessSite;
+  nsCString mHostname;
+  nsCString mSourceHostname;
   nsCString mRequestType;
+  nsCString mRequestMethod;
   bool mThirdParty = false;
   bool mPrivateBrowsing = false;
   bool mValid = false;

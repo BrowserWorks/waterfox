@@ -1,67 +1,60 @@
 //! Builder for creating flatbuffer with serialized engine.
 
-use std::collections::HashMap;
-
 use flatbuffers::WIPOffset;
 
-use crate::filters::fb_network_builder::NetworkFilterListBuilder;
-use crate::flatbuffers::containers::flat_serialize::{FlatBuilder, FlatSerialize, WIPFlatVec};
+use crate::flatbuffers::containers::flat_serialize::FlatBuilder;
+use crate::flatbuffers::containers::hash_map::HashMapBuilder;
 use crate::flatbuffers::unsafe_tools::VerifiedFlatbufferMemory;
-use crate::utils::Hash;
 
+use super::filter_data_context::DomainId;
 use super::flat::fb;
-
-#[derive(Clone, Default)]
-pub(crate) struct ShareableString {
-    index: Option<usize>,
-}
 
 #[derive(Default)]
 pub(crate) struct EngineFlatBuilder<'a> {
     fb_builder: flatbuffers::FlatBufferBuilder<'a>,
-    unique_domains_hashes: Vec<Hash>,
-    unique_domains_hashes_map: HashMap<Hash, u32>,
-    shared_strings: Vec<WIPOffset<&'a str>>,
-    shared_strings_original: Vec<String>,
+    /// Maps domain names to domain IDs.
+    unique_domains: HashMapBuilder<String, DomainId>,
+    next_domain_id: DomainId,
 }
 
 impl<'a> EngineFlatBuilder<'a> {
-    pub fn get_or_insert_unique_domain_hash(&mut self, h: &Hash) -> u32 {
-        if let Some(&index) = self.unique_domains_hashes_map.get(h) {
-            return index;
+    pub fn get_or_insert_unique_domain(&mut self, name: &str) -> DomainId {
+        // An empty key marks an empty slot; no lookup returns `DomainId::MAX`.
+        if name.is_empty() {
+            return DomainId::MAX;
         }
-        let index = self.unique_domains_hashes.len() as u32;
-        self.unique_domains_hashes.push(*h);
-        self.unique_domains_hashes_map.insert(*h, index);
-        index
-    }
-
-    pub fn add_shareable_string(&mut self, s: &str) -> ShareableString {
-        let wip_offset = self.fb_builder.create_string(s);
-        self.shared_strings.push(wip_offset);
-        self.shared_strings_original.push(s.to_string());
-        ShareableString {
-            index: Some(self.shared_strings.len() - 1),
-        }
+        let next_id = self.next_domain_id;
+        let id = *self.unique_domains.get_or_insert(name.to_owned(), next_id);
+        self.next_domain_id = next_id.max(id + 1);
+        id
     }
 
     pub fn finish(
-        &mut self,
-        network_rules: WIPFlatVec<'a, NetworkFilterListBuilder, EngineFlatBuilder<'a>>,
+        mut self,
+        network_rules: flatbuffers::WIPOffset<
+            flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<fb::NetworkFilterList<'a>>>,
+        >,
         cosmetic_rules: WIPOffset<fb::CosmeticFilters<'_>>,
+        source_info_vec: WIPOffset<
+            flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<fb::SourceInfo<'a>>>,
+        >,
+        debug: bool,
     ) -> VerifiedFlatbufferMemory {
-        let unique_domains_hashes =
-            Some(self.fb_builder.create_vector(&self.unique_domains_hashes));
+        let unique_domains = std::mem::take(&mut self.unique_domains);
+        let unique_domains = HashMapBuilder::finish(unique_domains, self.raw_builder());
         let engine = fb::Engine::create(
             self.raw_builder(),
             &fb::EngineArgs {
                 network_rules: Some(network_rules),
-                unique_domains_hashes,
+                unique_domains_index: Some(unique_domains.keys),
+                unique_domains_values: Some(unique_domains.values),
                 cosmetic_filters: Some(cosmetic_rules),
+                debug,
+                source_info: Some(source_info_vec),
             },
         );
         self.raw_builder().finish(engine, None);
-        VerifiedFlatbufferMemory::from_builder(self.raw_builder())
+        VerifiedFlatbufferMemory::from_builder(self.into_raw_builder())
     }
 }
 
@@ -73,15 +66,8 @@ impl<'a> FlatBuilder<'a> for EngineFlatBuilder<'a> {
     fn raw_builder(&mut self) -> &mut flatbuffers::FlatBufferBuilder<'a> {
         &mut self.fb_builder
     }
-}
 
-impl<'a> FlatSerialize<'a, EngineFlatBuilder<'a>> for ShareableString {
-    type Output = WIPOffset<&'a str>;
-    fn serialize(value: Self, builder: &mut EngineFlatBuilder<'a>) -> Self::Output {
-        if let Some(index) = value.index {
-            builder.shared_strings[index]
-        } else {
-            builder.raw_builder().create_shared_string("")
-        }
+    fn into_raw_builder(self) -> flatbuffers::FlatBufferBuilder<'a> {
+        self.fb_builder
     }
 }
