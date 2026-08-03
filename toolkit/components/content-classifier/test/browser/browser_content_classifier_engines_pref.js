@@ -37,6 +37,37 @@ add_task(async function test_engines_pref_blocks_matching_feature() {
   );
 });
 
+add_task(async function test_to_option_matches_destination_subdomain() {
+  let client = getRSClient();
+  let record = await populateRS(
+    client.db,
+    "trackers",
+    "disconnect-tracker-base",
+    ["/raptor.jpg$to=test1.example.com"]
+  );
+  await pushEnginePrefs({ protection: "trackers" });
+  let { linkedBrowser } = await openTestTab();
+  await syncAndWaitForLists(client, [record]);
+
+  let destination = "https://test1.example.com/";
+  await assertImageBlocked(
+    linkedBrowser,
+    destination,
+    "The image is blocked on the $to destination"
+  );
+  await assertHasBlockingState(
+    linkedBrowser,
+    destination,
+    Ci.nsIWebProgressListener.STATE_BLOCKED_TRACKING_CONTENT,
+    "ETP blocked the request to the listed subdomain"
+  );
+  await assertImageLoaded(
+    linkedBrowser,
+    "https://test2.example.com/",
+    "The same image loads on a sibling outside the $to restriction"
+  );
+});
+
 // A feature that is referenced only by .engines.pbmode (and NOT by .engines)
 // must NOT block in a non-PBM channel.
 add_task(async function test_pbm_pref_does_not_affect_non_pbm() {
