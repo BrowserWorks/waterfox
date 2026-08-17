@@ -230,6 +230,73 @@ add_task(async function test_history_range_per_import() {
   }
 });
 
+add_task(async function test_onboarding_history_range() {
+  await SpecialPowers.pushPrefEnv({
+    set: [
+      ["browser.aboutwelcome.enabled", true],
+      ["browser.migrate.interactions.history", true],
+    ],
+  });
+  let sandbox = sinon.createSandbox();
+  let migrateHistory = stubHistoryMigration(sandbox);
+  let tab;
+  try {
+    tab = await BrowserTestUtils.openNewForegroundTab(
+      gBrowser,
+      "about:welcome"
+    );
+    await SpecialPowers.spawn(tab.linkedBrowser, [], async () => {
+      let doc = content.document;
+      let wizard = doc.getElementById("import-wizard");
+      await ContentTaskUtils.waitForCondition(
+        () =>
+          !doc.getElementById("onboarding").hidden &&
+          wizard.shadowRoot
+            ?.querySelector("#wizard-deck")
+            .getAttribute("selected-view") == "page-selection",
+        "Waterfox onboarding and its migration wizard are ready"
+      );
+      doc.getElementById("next-button").click();
+      Assert.ok(
+        !doc.getElementById("step-import").hidden,
+        "Import step is open"
+      );
+      let shadow = wizard.shadowRoot;
+      shadow.querySelector("summary").click();
+      let range = shadow.querySelector("#history-range");
+      Assert.ok(
+        range.checkVisibility() && !range.disabled,
+        "History range is available"
+      );
+      Assert.equal(range.value, "all", "Onboarding defaults to all history");
+      Assert.deepEqual(
+        Array.from(range.options, option => option.value),
+        ["all", "7", "30", "90", "180", "365"],
+        "Onboarding offers every history range"
+      );
+      range.value = "365";
+      range.dispatchEvent(new content.Event("change", { bubbles: true }));
+      let done = ContentTaskUtils.waitForEvent(
+        wizard,
+        "MigrationWizard:DoneMigration"
+      );
+      shadow.querySelector("#import").click();
+      await done;
+    });
+    Assert.equal(
+      migrateHistory.lastCall.args[1],
+      365,
+      "Onboarding passes the selected range to the importer"
+    );
+  } finally {
+    if (tab) {
+      BrowserTestUtils.removeTab(tab);
+    }
+    sandbox.restore();
+    await SpecialPowers.popPrefEnv();
+  }
+});
+
 /**
  * Tests that if somehow the Migration Wizard requests to import a
  * resource type that the migrator doesn't have the ability to import,
