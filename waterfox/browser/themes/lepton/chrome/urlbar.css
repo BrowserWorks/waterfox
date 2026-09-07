@@ -56,7 +56,7 @@
 
 /*= Url View - Always show page actions ======================================*/
 @media -moz-pref("userChrome.urlbar.always_show_page_actions") {
-  #urlbar:not([breakout-extend="true"]) #pageActionButton {
+  :root:not([inDOMFullscreen]) #urlbar:not([breakout-extend="true"]) #pageActionButton {
     display: block !important;
     visibility: visible !important;
   }
