@@ -54,7 +54,7 @@ const CONCURRENT_COMMANDS = new Set([
   "PreviewURL",
   "RefreshAll",
 ]);
-const STORAGE_INDEPENDENT_COMMANDS = new Set(["SetPreference"]);
+const STORAGE_INDEPENDENT_COMMANDS = new Set(["OpenSettings", "SetPreference"]);
 const REQUEST_FIELDS = new Map([
   ["List", []],
   ["DirectPreview", []],
@@ -68,6 +68,7 @@ const REQUEST_FIELDS = new Map([
   ["MarkAllRead", ["scope", "guid"]],
   ["Save", ["feedURL", "id", "saved"]],
   ["SetPreference", ["name", "value"]],
+  ["OpenSettings", []],
   ["OpenReader", ["feedURL", "id"]],
   ["OpenOriginal", ["feedURL", "id"]],
 ]);
@@ -426,6 +427,11 @@ export class FeedPageParent extends JSWindowActorParent {
             );
           }
           value = this.#preferences();
+          break;
+        case "OpenSettings":
+          this.browsingContext.embedderElement.documentGlobal.openPreferences(
+            "paneFeeds"
+          );
           break;
       }
       this.#assertPage();
