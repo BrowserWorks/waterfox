@@ -17,6 +17,7 @@ const COMMANDS = new Set([
   "MarkAllRead",
   "Save",
   "SetPreference",
+  "OpenSettings",
   "OpenReader",
   "OpenOriginal",
 ]);
