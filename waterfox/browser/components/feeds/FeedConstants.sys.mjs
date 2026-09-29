@@ -19,6 +19,7 @@ export function isFeedReaderURL(value) {
 }
 
 export const DISCOVERY_PREF = "browser.feeds.discovery.enabled";
+export const MENU_PREF = "browser.feeds.menu.enabled";
 export const MAX_FEED_BYTES = 2 * 1024 * 1024;
 export const MAX_SUBSCRIPTIONS = 200;
 export const MAX_CACHED_ITEMS_PER_FEED = 500;
