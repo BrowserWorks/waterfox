@@ -57,6 +57,9 @@
   margin: 0 auto;
   overflow: hidden;
 
+  &:has(> svg) {
+    aspect-ratio: 2 / 1;
+  }
   &.hide-thumbnail {
     display: none;
   }
