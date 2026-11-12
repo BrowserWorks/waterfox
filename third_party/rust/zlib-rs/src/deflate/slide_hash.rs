@@ -15,11 +15,6 @@ fn slide_hash_chain(table: &mut [u16], wsize: u16) {
         return unsafe { avx2::slide_hash_chain(table, wsize) };
     }
 
-    #[cfg(target_arch = "aarch64")]
-    if crate::cpu_features::is_enabled_neon() {
-        return unsafe { neon::slide_hash_chain(table, wsize) };
-    }
-
     #[cfg(target_arch = "wasm32")]
     if crate::cpu_features::is_enabled_simd128() {
         // SAFETY: the simd128 target feature is enabled.
@@ -62,19 +57,6 @@ mod avx2 {
         //
         // This vectorizes well https://godbolt.org/z/sGbdYba7K
         super::generic_slide_hash_chain::<64>(table, wsize);
-    }
-}
-
-#[cfg(target_arch = "aarch64")]
-mod neon {
-    /// # Safety
-    ///
-    /// Behavior is undefined if the `neon` target feature is not enabled
-    #[target_feature(enable = "neon")]
-    pub unsafe fn slide_hash_chain(table: &mut [u16], wsize: u16) {
-        // 32 means that 4 128-bit values can be processed per iteration. That appear to be the
-        // optimal amount for neon.
-        super::generic_slide_hash_chain::<32>(table, wsize);
     }
 }
 
@@ -126,18 +108,6 @@ mod tests {
             let mut input = INPUT;
 
             unsafe { avx2::slide_hash_chain(&mut input, WSIZE) };
-
-            assert_eq!(input, OUTPUT);
-        }
-    }
-
-    #[test]
-    #[cfg(target_arch = "aarch64")]
-    fn test_slide_hash_neon() {
-        if crate::cpu_features::is_enabled_neon() {
-            let mut input = INPUT;
-
-            unsafe { neon::slide_hash_chain(&mut input, WSIZE) };
 
             assert_eq!(input, OUTPUT);
         }

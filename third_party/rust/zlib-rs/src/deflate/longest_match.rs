@@ -4,14 +4,17 @@ const EARLY_EXIT_TRIGGER_LEVEL: i8 = 5;
 
 /// Find the (length, offset) in the window of the longest match for the string
 /// at offset cur_match
+#[inline]
 pub fn longest_match(state: &crate::deflate::State, cur_match: u16) -> (usize, u16) {
     longest_match_help::<false>(state, cur_match)
 }
 
+#[inline]
 pub fn longest_match_slow(state: &crate::deflate::State, cur_match: u16) -> (usize, u16) {
     longest_match_help::<true>(state, cur_match)
 }
 
+#[inline]
 fn longest_match_help<const SLOW: bool>(
     state: &crate::deflate::State,
     mut cur_match: u16,
@@ -22,6 +25,9 @@ fn longest_match_help<const SLOW: bool>(
     let wmask = state.w_mask();
     let window = state.window.filled();
     let scan = &window[strstart..];
+
+    // Elide bounds checks in the loop.
+    let prev = &state.prev.as_slice()[..=wmask];
     let mut limit: Pos;
     let limit_base: Pos;
     let early_exit: bool;
@@ -36,7 +42,7 @@ fn longest_match_help<const SLOW: bool>(
         () => {
             chain_length -= 1;
             if chain_length > 0 {
-                cur_match = state.prev.as_slice()[cur_match as usize & wmask];
+                cur_match = prev[cur_match as usize & wmask];
 
                 if cur_match > limit {
                     continue;
@@ -286,7 +292,7 @@ fn longest_match_help<const SLOW: bool>(
                 let mut next_pos = cur_match;
 
                 for i in 0..=len - STD_MIN_MATCH {
-                    pos = state.prev.as_slice()[(cur_match as usize + i) & wmask];
+                    pos = prev[(cur_match as usize + i) & wmask];
                     if pos < next_pos {
                         /* Hash chain is more distant, use it */
                         if pos <= limit_base + i as Pos {

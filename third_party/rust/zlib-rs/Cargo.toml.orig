@@ -27,6 +27,8 @@ __internal-api = [] # export internal symbols for use in `libz-rs-sys`.
 ZLIB_DEBUG = []
 vpclmulqdq = [] # use avx512 to speed up crc32. Only stable from 1.89.0 onwards.
 avx512 = ["vpclmulqdq"] # use avx512 to speed up crc32 and adler32. Only stable from 1.89.0 onwards.
+lsx = [] # use LSX to speed up various parts of zlib-rs. Only stable from 1.102.0 onwards.
+altivec = [] # use AltiVec, VSX and POWER9 vector instructions to speed up various parts of zlib-rs. Not stable.
 
 
 [dependencies]

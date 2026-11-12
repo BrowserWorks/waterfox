@@ -28,15 +28,13 @@ impl<'a> Window<'a> {
     /// Returns a shared reference to the filled portion of the buffer.
     #[inline]
     pub fn filled(&self) -> &[u8] {
-        // SAFETY: `self.buf` has been initialized for at least `filled` elements
-        unsafe { core::slice::from_raw_parts(self.buf.as_ptr().cast(), self.buf.len()) }
+        self.buf.as_slice()
     }
 
     /// Returns a mutable reference to the filled portion of the buffer.
     #[inline]
     pub fn filled_mut(&mut self) -> &mut [u8] {
-        // SAFETY: `self.buf` has been initialized for at least `filled` elements
-        unsafe { core::slice::from_raw_parts_mut(self.buf.as_mut_ptr().cast(), self.buf.len()) }
+        self.buf.as_mut_slice()
     }
 
     /// # Safety
