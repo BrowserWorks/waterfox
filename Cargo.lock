@@ -4032,9 +4032,11 @@ name = "jsrust"
 version = "0.1.0"
 dependencies = [
  "jsrust_shared",
+ "libz-rs-sys",
  "mozglue-static",
  "mozilla-central-workspace-hack",
  "wast",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -5124,6 +5126,16 @@ name = "moz_task-gtest"
 version = "0.1.0"
 dependencies = [
  "moz_task",
+]
+
+[[package]]
+name = "moz_zlib"
+version = "0.1.0"
+dependencies = [
+ "libz-rs-sys",
+ "mozglue-static",
+ "mozilla-central-workspace-hack",
+ "zlib-rs",
 ]
 
 [[package]]
