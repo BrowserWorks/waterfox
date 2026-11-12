@@ -65,7 +65,7 @@ pub fn deflate_quick(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockSt
             if stream.avail_out == 0 {
                 return if last
                     && stream.avail_in == 0
-                    && state.bit_writer.bits_used == 0
+                    && state.bit_writer.bits_valid == 0
                     && state.block_open == 0
                 {
                     BlockState::FinishStarted
@@ -93,8 +93,7 @@ pub fn deflate_quick(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockSt
             }
         }
 
-        let lc: u8;
-        if state.lookahead >= WANT_MIN_MATCH {
+        let lc = if state.lookahead >= WANT_MIN_MATCH {
             macro_rules! first_four_bytes {
                 ($slice:expr, $offset:expr) => {
                     u32::from_le_bytes($slice[$offset..$offset + 4].try_into().unwrap())
@@ -112,7 +111,7 @@ pub fn deflate_quick(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockSt
                 let match_start = &state.window.filled()[hash_head as usize..];
 
                 if str_val == first_four_bytes!(match_start, 0) {
-                    let mut match_len = crate::deflate::compare256::compare256_slice(
+                    let mut match_len = crate::deflate::compare256::compare256_quick_slice(
                         &state.window.filled()[state.strstart + 2..],
                         &match_start[2..],
                     ) + 2;
@@ -137,10 +136,10 @@ pub fn deflate_quick(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockSt
                     }
                 }
             }
-            lc = str_val as u8;
+            str_val as u8
         } else {
-            lc = state.window.filled()[state.strstart];
-        }
+            state.window.filled()[state.strstart]
+        };
         state.bit_writer.emit_lit(StaticTreeDesc::L.static_tree, lc);
         state.strstart += 1;
         state.lookahead -= 1;

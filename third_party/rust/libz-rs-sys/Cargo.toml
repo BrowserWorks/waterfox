@@ -13,7 +13,7 @@
 edition = "2021"
 rust-version = "1.75"
 name = "libz-rs-sys"
-version = "0.6.3"
+version = "0.6.9"
 build = false
 publish = true
 autolib = false
@@ -52,12 +52,16 @@ testing-prefix = ["export-symbols"]
 name = "libz_rs_sys"
 path = "src/lib.rs"
 
+[[test]]
+name = "inflate_mark"
+path = "tests/inflate_mark.rs"
+
 [dependencies.libc]
 version = "0.2.171"
 optional = true
 
 [dependencies.zlib-rs]
-version = "0.6.3"
+version = "0.6.9"
 features = ["__internal-api"]
 default-features = false
 

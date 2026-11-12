@@ -119,6 +119,7 @@ impl<'a> Writer<'a> {
         }
     }
 
+    #[cfg_attr(not(target_arch = "x86_64"), inline(always))]
     fn extend_from_window_runtime_dispatch(
         &mut self,
         window: &super::window::Window,
@@ -143,6 +144,11 @@ impl<'a> Writer<'a> {
 
         #[cfg(target_arch = "aarch64")]
         if crate::cpu_features::is_enabled_neon() {
+            return self.extend_from_window_help::<16>(window, range);
+        }
+
+        #[cfg(all(target_arch = "loongarch64", feature = "lsx"))]
+        if crate::cpu_features::is_enabled_lsx() {
             return self.extend_from_window_help::<16>(window, range);
         }
 
@@ -221,6 +227,7 @@ impl<'a> Writer<'a> {
         }
     }
 
+    #[cfg_attr(not(target_arch = "x86_64"), inline(always))]
     fn copy_match_runtime_dispatch(&mut self, offset_from_end: usize, length: usize) {
         // NOTE: the dynamic check for avx512 makes avx2 slower. Measure this carefully before re-enabling
         //
@@ -241,6 +248,11 @@ impl<'a> Writer<'a> {
 
         #[cfg(target_arch = "aarch64")]
         if crate::cpu_features::is_enabled_neon() {
+            return self.copy_match_help::<16>(offset_from_end, length);
+        }
+
+        #[cfg(all(target_arch = "loongarch64", feature = "lsx"))]
+        if crate::cpu_features::is_enabled_lsx() {
             return self.copy_match_help::<16>(offset_from_end, length);
         }
 
@@ -487,6 +499,11 @@ mod test {
             helper!(Writer::copy_match_help::<16>);
         }
 
+        #[cfg(all(target_arch = "loongarch64", feature = "lsx"))]
+        if crate::cpu_features::is_enabled_lsx() {
+            helper!(Writer::copy_match_help::<16>);
+        }
+
         #[cfg(target_arch = "wasm32")]
         if crate::cpu_features::is_enabled_simd128() {
             helper!(Writer::copy_match_help::<16>);
@@ -496,6 +513,7 @@ mod test {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "slow")]
     fn copy_match() {
         for offset_from_end in 1..=64 {
             for length in 0..=64 {
