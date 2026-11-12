@@ -83,7 +83,7 @@ impl<'a> DeflateStream<'a> {
         }
 
         // SAFETY: DeflateStream has an equivalent layout as z_stream
-        unsafe { strm.cast::<DeflateStream>().as_mut() }
+        unsafe { strm.cast::<Self>().as_mut() }
     }
 
     /// # Safety
@@ -110,19 +110,27 @@ impl<'a> DeflateStream<'a> {
         }
 
         // SAFETY: DeflateStream has an equivalent layout as z_stream
-        unsafe { strm.cast::<DeflateStream>().as_ref() }
+        unsafe { strm.cast::<Self>().as_ref() }
     }
 
-    fn as_z_stream_mut(&mut self) -> &mut z_stream {
-        // SAFETY: a valid &mut DeflateStream is also a valid &mut z_stream
-        unsafe { &mut *(self as *mut DeflateStream as *mut z_stream) }
+    /// # Safety
+    ///
+    /// Writing uninit into any of the fields of the stream is forbidden.
+    pub(crate) unsafe fn as_partially_init(&mut self) -> &mut DeflateStreamPartiallyInit<'_> {
+        // SAFETY: a valid &mut DeflateStream is also a valid &mut DeflateStreamPartiallyInit
+        unsafe { &mut *(self as *mut Self as *mut DeflateStreamPartiallyInit) }
     }
 
     pub fn pending(&self) -> (usize, u8) {
         (
             self.state.bit_writer.pending.pending,
-            self.state.bit_writer.bits_used,
+            self.state.bit_writer.bits_valid,
         )
+    }
+
+    /// Last number of used bits when going to a byte boundary.
+    pub fn bits_used(&self) -> u8 {
+        self.state.bit_writer.bits_used
     }
 
     pub fn new(config: DeflateConfig) -> Self {
@@ -133,6 +141,110 @@ impl<'a> DeflateStream<'a> {
 
         unsafe { core::mem::transmute(inner) }
     }
+}
+
+// SAFETY: This struct must have the same layout as [`z_stream`], so that casts and transmutations
+// between the two can work without UB.
+#[repr(C)]
+pub struct DeflateStreamPartiallyInit<'a> {
+    pub(crate) next_in: MaybeUninit<*mut crate::c_api::Bytef>,
+    pub(crate) avail_in: MaybeUninit<crate::c_api::uInt>,
+    pub(crate) total_in: crate::c_api::z_size,
+    pub(crate) next_out: MaybeUninit<*mut crate::c_api::Bytef>,
+    pub(crate) avail_out: MaybeUninit<crate::c_api::uInt>,
+    pub(crate) total_out: crate::c_api::z_size,
+    pub(crate) msg: *const core::ffi::c_char,
+    pub(crate) state: &'a mut State<'a>,
+    pub(crate) alloc: Allocator<'a>,
+    pub(crate) data_type: core::ffi::c_int,
+    pub(crate) adler: crate::c_api::z_checksum,
+    pub(crate) reserved: MaybeUninit<crate::c_api::uLong>,
+}
+
+unsafe impl Sync for DeflateStreamPartiallyInit<'_> {}
+unsafe impl Send for DeflateStreamPartiallyInit<'_> {}
+
+impl<'a> DeflateStreamPartiallyInit<'a> {
+    // z_stream and DeflateStreamPartiallyInit must have the same layout. Do our best to check if this is true.
+    // (imperfect check, but should catch most mistakes.)
+    const _S: () = assert!(core::mem::size_of::<z_stream>() == core::mem::size_of::<Self>());
+    const _A: () = assert!(core::mem::align_of::<z_stream>() == core::mem::align_of::<Self>());
+
+    /// # Safety
+    ///
+    /// Behavior is undefined if any of the following conditions are violated:
+    ///
+    /// - if not `NULL`, `strm` must have been initialized using [`init`] or similar
+    #[inline(always)]
+    pub unsafe fn from_stream_mut(strm: *mut z_stream) -> Option<&'a mut Self> {
+        if strm.is_null() {
+            return None;
+        }
+
+        unsafe {
+            // SAFETY: zalloc, zfree and state are required to be initialized
+            (*core::ptr::addr_of!((*strm).zalloc))?;
+            (*core::ptr::addr_of!((*strm).zfree))?;
+            if (*core::ptr::addr_of!((*strm).state)).is_null() {
+                return None;
+            }
+
+            // SAFETY: the layout of DeflateStreamPartiallyInit is equivalent to z_stream
+            strm.cast::<Self>().as_mut()
+        }
+    }
+
+    /// # Safety
+    ///
+    /// Behavior is undefined if any of the following conditions are violated:
+    ///
+    /// - if not `NULL`, `strm` has been initialized using [`init`] or similar
+    #[inline(always)]
+    pub unsafe fn from_stream_ref(strm: *const z_stream) -> Option<&'a Self> {
+        if strm.is_null() {
+            return None;
+        }
+
+        unsafe {
+            // SAFETY: zalloc, zfree and state are required to be initialized
+            (*core::ptr::addr_of!((*strm).zalloc))?;
+            (*core::ptr::addr_of!((*strm).zfree))?;
+            if (*core::ptr::addr_of!((*strm).state)).is_null() {
+                return None;
+            }
+
+            // SAFETY: the layout of DeflateStreamPartiallyInit is equivalent to z_stream
+            strm.cast::<Self>().as_ref()
+        }
+    }
+
+    /// # Safety
+    ///
+    /// Writing uninit into the [`z_stream`] is forbidden.
+    #[inline(always)]
+    pub unsafe fn as_maybe_uninit(&mut self) -> &mut MaybeUninit<z_stream> {
+        // SAFETY: DeflateStreamPartiallyInit has the same layout as z_stream
+        unsafe { &mut *(self as *mut Self as *mut z_stream as *mut MaybeUninit<z_stream>) }
+    }
+}
+
+fn clear_stream_state(
+    allocation_start: NonNull<u8>,
+    total_allocation_size: usize,
+    alloc: Allocator,
+    stream: &mut MaybeUninit<z_stream>,
+) {
+    // Overwrite the state with a null pointer
+    unsafe {
+        core::ptr::write(
+            // SAFETY: a valid *mut DeflateStream is also a valid *mut z_stream
+            core::ptr::addr_of_mut!((*(stream.as_mut_ptr())).state),
+            core::ptr::null_mut(),
+        )
+    };
+
+    // Deallocate the old state
+    unsafe { alloc.deallocate(allocation_start.as_ptr(), total_allocation_size) };
 }
 
 /// number of elements in hash table
@@ -333,18 +445,19 @@ pub fn init(stream: &mut z_stream, config: DeflateConfig) -> ReturnCode {
 
         // FIXME: write_bytes is stable for NonNull since 1.80.0
         let prev_ptr = buf.add(allocs.prev_pos).cast::<Pos>();
-        prev_ptr.write_bytes(0, w_size);
+        prev_ptr.write_bytes(0u8, w_size);
         let prev = WeakSliceMut::from_raw_parts_mut(prev_ptr, w_size);
 
         let head_ptr = buf.add(allocs.head_pos).cast::<[Pos; HASH_SIZE]>();
         // Zero out the full array. `write_bytes` will write `1 * size_of<[Pos; HASH_SIZE]>` bytes.
-        head_ptr.write_bytes(0, 1);
+        head_ptr.write_bytes(0u8, 1);
         let head = WeakArrayMut::<Pos, HASH_SIZE>::from_ptr(head_ptr);
 
         let pending_ptr = buf.add(allocs.pending_pos).cast::<MaybeUninit<u8>>();
         let pending = Pending::from_raw_parts(pending_ptr, 4 * lit_bufsize);
 
-        let sym_buf_ptr = buf.add(allocs.sym_buf_pos);
+        let sym_buf_ptr = buf.add(allocs.sym_buf_pos).cast::<[u8; 3]>();
+        sym_buf_ptr.write_bytes(0u8, lit_bufsize);
         let sym_buf = SymBuf::from_raw_parts(sym_buf_ptr, lit_bufsize);
 
         (window, prev, head, pending, sym_buf)
@@ -423,7 +536,7 @@ pub fn init(stream: &mut z_stream, config: DeflateConfig) -> ReturnCode {
 
     stream.state = state_allocation.cast::<internal_state>();
 
-    let Some(stream) = (unsafe { DeflateStream::from_stream_mut(stream) }) else {
+    let Some(stream) = (unsafe { DeflateStreamPartiallyInit::from_stream_mut(stream) }) else {
         if cfg!(debug_assertions) {
             unreachable!("we should have initialized the stream properly");
         }
@@ -576,17 +689,17 @@ pub fn prime(stream: &mut DeflateStream, mut bits: i32, value: i32) -> ReturnCod
     let mut put;
 
     loop {
-        put = BitWriter::BIT_BUF_SIZE - state.bit_writer.bits_used;
+        put = BitWriter::BIT_BUF_SIZE - state.bit_writer.bits_valid;
         let put = Ord::min(put as i32, bits);
 
-        if state.bit_writer.bits_used == 0 {
-            state.bit_writer.bit_buffer = value64;
+        let mask = (1u64 << put) - 1;
+        if state.bit_writer.bits_valid == 0 {
+            state.bit_writer.bit_buffer = value64 & mask;
         } else {
-            state.bit_writer.bit_buffer |=
-                (value64 & ((1 << put) - 1)) << state.bit_writer.bits_used;
+            state.bit_writer.bit_buffer |= (value64 & mask) << state.bit_writer.bits_valid;
         }
 
-        state.bit_writer.bits_used += put as u8;
+        state.bit_writer.bits_valid += put as u8;
         state.bit_writer.flush_bits();
         value64 >>= put;
         bits -= put;
@@ -600,8 +713,8 @@ pub fn prime(stream: &mut DeflateStream, mut bits: i32, value: i32) -> ReturnCod
 }
 
 pub fn copy<'a>(
-    dest: &mut MaybeUninit<DeflateStream<'a>>,
-    source: &mut DeflateStream<'a>,
+    dest: &mut MaybeUninit<DeflateStreamPartiallyInit<'a>>,
+    source: &mut DeflateStreamPartiallyInit<'a>,
 ) -> ReturnCode {
     let w_size = source.state.w_size;
     let window_bits = source.state.w_bits() as usize;
@@ -650,8 +763,9 @@ pub fn copy<'a>(
     };
 
     let mut bit_writer = BitWriter::from_pending(pending);
-    bit_writer.bits_used = source_state.bit_writer.bits_used;
     bit_writer.bit_buffer = source_state.bit_writer.bit_buffer;
+    bit_writer.bits_valid = source_state.bit_writer.bits_valid;
+    bit_writer.bits_used = source_state.bit_writer.bits_used;
 
     let dest_state = State {
         status: source_state.status,
@@ -719,24 +833,45 @@ pub fn copy<'a>(
 ///
 /// - Err when deflate is not done. A common cause is insufficient output space
 /// - Ok otherwise
-pub fn end<'a>(stream: &'a mut DeflateStream) -> Result<&'a mut z_stream, &'a mut z_stream> {
-    let status = stream.state.status;
-    let allocation_start = stream.state.allocation_start;
-    let total_allocation_size = stream.state.total_allocation_size;
-    let alloc = stream.alloc;
+pub fn end(stream: &mut MaybeUninit<z_stream>) -> ReturnCode {
+    // SAFETY: The allocator part of the z_stream must be initialized
+    if (unsafe { *core::ptr::addr_of!((*stream.as_mut_ptr()).zalloc) }).is_none() {
+        return ReturnCode::StreamError;
+    }
+    if (unsafe { *core::ptr::addr_of!((*stream.as_mut_ptr()).zfree) }).is_none() {
+        return ReturnCode::StreamError;
+    }
+    // SAFETY: The state part of the z_stream must be initialized
+    if (unsafe { *core::ptr::addr_of!((*stream.as_mut_ptr()).state) }).is_null() {
+        return ReturnCode::StreamError;
+    }
+    // SAFETY: DeflateStream and z_stream have the same layout
+    let alloc =
+        unsafe { *core::ptr::addr_of!((*(stream.as_mut_ptr() as *mut DeflateStream)).alloc) };
 
-    let stream = stream.as_z_stream_mut();
-    let _ = core::mem::replace(&mut stream.state, core::ptr::null_mut());
+    let (allocation_start, total_allocation_size, status) = {
+        // SAFETY: The state field of the z_stream must be initialized and hence points to a valid state.
+        // We have checked that it is not null.
+        // DeflateStream and z_stream have the same layout
+        let State {
+            allocation_start,
+            total_allocation_size,
+            status,
+            ..
+        } = unsafe { &*core::ptr::addr_of!((*(stream.as_ptr() as *const DeflateStream)).state) };
 
-    unsafe { alloc.deallocate(allocation_start.as_ptr(), total_allocation_size) };
+        (*allocation_start, *total_allocation_size, *status)
+    };
+
+    clear_stream_state(allocation_start, total_allocation_size, alloc, stream);
 
     match status {
-        Status::Busy => Err(stream),
-        _ => Ok(stream),
+        Status::Busy => ReturnCode::DataError,
+        _ => ReturnCode::Ok,
     }
 }
 
-pub fn reset(stream: &mut DeflateStream) -> ReturnCode {
+pub fn reset(stream: &mut DeflateStreamPartiallyInit) -> ReturnCode {
     let ret = reset_keep(stream);
 
     if ret == ReturnCode::Ok {
@@ -746,7 +881,7 @@ pub fn reset(stream: &mut DeflateStream) -> ReturnCode {
     ret
 }
 
-pub fn reset_keep(stream: &mut DeflateStream) -> ReturnCode {
+pub fn reset_keep(stream: &mut DeflateStreamPartiallyInit) -> ReturnCode {
     stream.total_in = 0;
     stream.total_out = 0;
     stream.msg = core::ptr::null_mut();
@@ -900,7 +1035,14 @@ pub(crate) const DIST_CODE_LEN: usize = 512;
 
 struct BitWriter<'a> {
     pub(crate) pending: Pending<'a>, // output still pending
+
+    /// Output buffer. bits are inserted starting at the bottom (least significant bits).
     pub(crate) bit_buffer: u64,
+
+    /// Number of valid bits in bit_buffer. All bits above the last valid bit are always zero.
+    pub(crate) bits_valid: u8,
+
+    /// Last number of used bits when going to a byte boundary.
     pub(crate) bits_used: u8,
 
     /// total bit length of compressed file (NOTE: zlib-ng uses a 32-bit integer here)
@@ -962,6 +1104,7 @@ impl<'a> BitWriter<'a> {
         Self {
             pending,
             bit_buffer: 0,
+            bits_valid: 0,
             bits_used: 0,
 
             #[cfg(feature = "ZLIB_DEBUG")]
@@ -972,25 +1115,29 @@ impl<'a> BitWriter<'a> {
     }
 
     fn flush_bits(&mut self) {
-        debug_assert!(self.bits_used <= 64);
-        let removed = self.bits_used.saturating_sub(7).next_multiple_of(8);
-        let keep_bytes = self.bits_used / 8; // can never divide by zero
+        debug_assert!(self.bits_valid <= 64);
+        let removed = self.bits_valid.saturating_sub(7).next_multiple_of(8);
+        let keep_bytes = self.bits_valid / 8; // can never divide by zero
 
         let src = &self.bit_buffer.to_le_bytes();
         self.pending.extend(&src[..keep_bytes as usize]);
 
-        self.bits_used -= removed;
+        self.bits_valid -= removed;
         self.bit_buffer = self.bit_buffer.checked_shr(removed as u32).unwrap_or(0);
     }
 
     fn emit_align(&mut self) {
-        debug_assert!(self.bits_used <= 64);
-        let keep_bytes = self.bits_used.div_ceil(8);
+        debug_assert!(self.bits_valid <= 64);
+        let keep_bytes = self.bits_valid.div_ceil(8);
         let src = &self.bit_buffer.to_le_bytes();
         self.pending.extend(&src[..keep_bytes as usize]);
 
-        self.bits_used = 0;
+        self.bits_used = match self.bits_valid {
+            0 => 8,
+            _ => ((self.bits_valid - 1) & 7) + 1,
+        };
         self.bit_buffer = 0;
+        self.bits_valid = 0;
 
         self.sent_bits_align();
     }
@@ -1030,31 +1177,31 @@ impl<'a> BitWriter<'a> {
     #[inline(always)]
     fn send_bits(&mut self, val: u64, len: u8) {
         debug_assert!(len <= 64);
-        debug_assert!(self.bits_used <= 64);
+        debug_assert!(self.bits_valid <= 64);
 
-        let total_bits = len + self.bits_used;
+        let total_bits = len + self.bits_valid;
 
         self.send_bits_trace(val, len);
         self.sent_bits_add(len as usize);
 
         if total_bits < Self::BIT_BUF_SIZE {
-            self.bit_buffer |= val << self.bits_used;
-            self.bits_used = total_bits;
+            self.bit_buffer |= val << self.bits_valid;
+            self.bits_valid = total_bits;
         } else {
             self.send_bits_overflow(val, total_bits);
         }
     }
 
     fn send_bits_overflow(&mut self, val: u64, total_bits: u8) {
-        if self.bits_used == Self::BIT_BUF_SIZE {
+        if self.bits_valid == Self::BIT_BUF_SIZE {
             self.pending.extend(&self.bit_buffer.to_le_bytes());
             self.bit_buffer = val;
-            self.bits_used = total_bits - Self::BIT_BUF_SIZE;
+            self.bits_valid = total_bits - Self::BIT_BUF_SIZE;
         } else {
-            self.bit_buffer |= val << self.bits_used;
+            self.bit_buffer |= val << self.bits_valid;
             self.pending.extend(&self.bit_buffer.to_le_bytes());
-            self.bit_buffer = val >> (Self::BIT_BUF_SIZE - self.bits_used);
-            self.bits_used = total_bits - Self::BIT_BUF_SIZE;
+            self.bit_buffer = val >> (Self::BIT_BUF_SIZE - self.bits_valid);
+            self.bits_valid = total_bits - Self::BIT_BUF_SIZE;
         }
     }
 
@@ -1590,6 +1737,7 @@ impl<'a> State<'a> {
         self.bl_desc.stat_desc = &StaticTreeDesc::BL;
 
         self.bit_writer.bit_buffer = 0;
+        self.bit_writer.bits_valid = 0;
         self.bit_writer.bits_used = 0;
 
         #[cfg(feature = "ZLIB_DEBUG")]
@@ -2000,9 +2148,9 @@ fn gen_bitlen<const N: usize>(
     // number of elements with bit length too large
     let mut overflow: i32 = 0;
 
-    for h in heap.heap_max + 1..HEAP_SIZE {
-        let n = heap.heap[h] as usize;
-        let mut bits = tree[tree[n].dad() as usize].len() + 1;
+    for &n in &heap.heap[heap.heap_max + 1..HEAP_SIZE] {
+        let n = n as usize;
+        let mut bits = tree[usize::from(tree[n].dad())].len() + 1;
 
         if bits > max_length {
             bits = max_length;
@@ -2017,7 +2165,7 @@ fn gen_bitlen<const N: usize>(
             continue;
         }
 
-        bl_count[bits as usize] += 1;
+        bl_count[usize::from(bits)] += 1;
         let mut xbits = 0;
         if n >= base {
             xbits = extra[n - base] as usize;
@@ -2777,7 +2925,7 @@ pub fn deflate(stream: &mut DeflateStream, flush: DeflateFlush) -> ReturnCode {
     }
 
     if stream.state.bit_writer.pending.pending().is_empty() {
-        assert_eq!(stream.state.bit_writer.bits_used, 0, "bi_buf not flushed");
+        assert_eq!(stream.state.bit_writer.bits_valid, 0, "bi_buf not flushed");
         return ReturnCode::StreamEnd;
     }
     ReturnCode::Ok
@@ -2800,7 +2948,7 @@ pub(crate) fn flush_pending(stream: &mut DeflateStream) {
     unsafe { core::ptr::copy_nonoverlapping(pending.as_ptr(), stream.next_out, len) };
 
     stream.next_out = stream.next_out.wrapping_add(len);
-    stream.total_out += len as crate::c_api::z_size;
+    stream.total_out = stream.total_out.wrapping_add(len as crate::c_api::z_size);
     stream.avail_out -= len as crate::c_api::uInt;
 
     state.bit_writer.pending.advance(len);
@@ -2927,9 +3075,8 @@ pub fn compress_with_flush<'a>(
     };
 
     // may DataError if insufficient output space
-    if let Some(stream) = unsafe { DeflateStream::from_stream_mut(&mut stream) } {
-        let _ = end(stream);
-    }
+    let mut stream = MaybeUninit::new(stream);
+    let _ = end(&mut stream);
 
     (output_slice, return_code)
 }
@@ -3399,10 +3546,9 @@ mod test {
             assert!(DeflateStream::from_stream_mut(&mut stream).is_none());
 
             init(&mut stream, DeflateConfig::default());
-            let stream = DeflateStream::from_stream_mut(&mut stream);
-            assert!(stream.is_some());
+            let stream = DeflateStreamPartiallyInit::from_stream_mut(&mut stream).unwrap();
 
-            assert!(end(stream.unwrap()).is_ok());
+            assert!(end(stream.as_maybe_uninit()).is_ok());
         }
     }
 
@@ -3455,15 +3601,16 @@ mod test {
         // init performs 6 allocations; we don't want those to fail
         assert_eq!(init(&mut stream, DeflateConfig::default()), ReturnCode::Ok);
 
-        let Some(stream) = (unsafe { DeflateStream::from_stream_mut(&mut stream) }) else {
+        let Some(stream) = (unsafe { DeflateStreamPartiallyInit::from_stream_mut(&mut stream) })
+        else {
             unreachable!()
         };
 
-        let mut stream_copy = MaybeUninit::<DeflateStream>::zeroed();
+        let mut stream_copy = MaybeUninit::<DeflateStreamPartiallyInit>::zeroed();
 
         assert_eq!(copy(&mut stream_copy, stream), ReturnCode::MemError);
 
-        assert!(end(stream).is_ok());
+        assert!(end(unsafe { stream.as_maybe_uninit() }).is_ok());
     }
 
     mod invalid_deflate_config {
@@ -3478,10 +3625,11 @@ mod test {
             assert!(stream.zfree.is_some());
 
             // this should be the default level
-            let stream = unsafe { DeflateStream::from_stream_mut(&mut stream) }.unwrap();
+            let stream =
+                unsafe { DeflateStreamPartiallyInit::from_stream_mut(&mut stream) }.unwrap();
             assert_eq!(stream.state.level, 6);
 
-            assert!(end(stream).is_ok());
+            assert!(end(unsafe { stream.as_maybe_uninit() }).is_ok());
         }
 
         #[test]
@@ -3493,10 +3641,11 @@ mod test {
                 ..Default::default()
             };
             assert_eq!(init(&mut stream, config), ReturnCode::Ok);
-            let stream = unsafe { DeflateStream::from_stream_mut(&mut stream) }.unwrap();
+            let stream =
+                unsafe { DeflateStreamPartiallyInit::from_stream_mut(&mut stream) }.unwrap();
             assert_eq!(stream.state.w_bits(), 9);
 
-            assert!(end(stream).is_ok());
+            assert!(end(unsafe { stream.as_maybe_uninit() }).is_ok());
         }
 
         #[test]
@@ -3539,7 +3688,7 @@ mod test {
         assert_eq!(deflate(stream, DeflateFlush::NoFlush), ReturnCode::Ok);
 
         // but end is not
-        assert!(end(stream).is_err());
+        assert!(end(unsafe { stream.as_partially_init().as_maybe_uninit() }).is_err());
     }
 
     #[test]
@@ -3558,14 +3707,17 @@ mod test {
         stream.avail_out = output.len() as _;
         assert_eq!(deflate(stream, DeflateFlush::Finish), ReturnCode::StreamEnd);
 
-        assert_eq!(reset_keep(stream), ReturnCode::Ok);
+        assert_eq!(
+            reset_keep(unsafe { stream.as_partially_init() }),
+            ReturnCode::Ok
+        );
 
         let output = &mut [0; 1024];
         stream.next_out = output.as_mut_ptr();
         stream.avail_out = output.len() as _;
         assert_eq!(deflate(stream, DeflateFlush::Finish), ReturnCode::StreamEnd);
 
-        assert!(end(stream).is_ok());
+        assert!(end(unsafe { stream.as_partially_init().as_maybe_uninit() }).is_ok());
     }
 
     #[test]
@@ -3867,7 +4019,7 @@ mod test {
 
         let n = stream.total_out as usize;
 
-        assert!(end(stream).is_ok());
+        assert!(end(unsafe { stream.as_partially_init().as_maybe_uninit() }).is_ok());
 
         let output_rs = &mut output[..n];
 
@@ -3925,7 +4077,7 @@ mod test {
 
         let n = stream.total_out as usize;
 
-        assert!(end(stream).is_ok());
+        assert!(end(unsafe { stream.as_partially_init().as_maybe_uninit() }).is_ok());
 
         let output_rs = &mut output[..n];
 
@@ -3981,7 +4133,7 @@ mod test {
                 ReturnCode::StreamEnd
             );
 
-            crate::inflate::end(stream);
+            crate::inflate::end(unsafe { stream.as_partially_init().as_maybe_uninit() });
 
             assert!(!header.comment.is_null());
             assert_eq!(

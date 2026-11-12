@@ -6,15 +6,16 @@ use crate::{
 
 // translation guide:
 //
-// wsize -> buf.capacity()
+// wsize -> size
 // wnext -> buf.ptr
 // whave -> buf.filled.len()
 #[derive(Debug)]
 pub struct Window<'a> {
     buf: WeakSliceMut<'a, u8>,
+    size: usize,
 
     have: usize, // number of bytes logically written to the window. this can be higher than
-    // buf.len() if we run out of space in the window
+    // size if we run out of space in the window
     next: usize, // write head
 }
 
@@ -26,13 +27,25 @@ impl<'a> Window<'a> {
     pub unsafe fn from_raw_parts(ptr: *mut u8, len: usize) -> Self {
         Self {
             buf: unsafe { WeakSliceMut::from_raw_parts_mut(ptr, len) },
+            size: len,
+            have: 0,
+            next: 0,
+        }
+    }
+
+    pub(crate) unsafe fn from_padded_raw_parts(ptr: *mut u8, len: usize, size: usize) -> Self {
+        debug_assert!(size + Self::padding() <= len);
+
+        Self {
+            buf: unsafe { WeakSliceMut::from_raw_parts_mut(ptr, len) },
+            size,
             have: 0,
             next: 0,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.size() == 0
+        self.buf.is_empty()
     }
 
     /// The size of the underlying buffer. For inflate, use `size` instead. This function is used
@@ -43,9 +56,12 @@ impl<'a> Window<'a> {
     }
 
     pub fn size(&self) -> usize {
-        // `self.len == 0` is used for uninitialized buffers
-        assert!(self.buf.is_empty() || self.buf.len() >= Self::padding());
-        self.buf.len().saturating_sub(Self::padding())
+        self.size
+    }
+
+    pub(crate) fn set_size(&mut self, size: usize) {
+        assert!(size + Self::padding() <= self.buf.len());
+        self.size = size;
     }
 
     /// number of bytes in the window. Saturates at `Self::capacity`.
@@ -65,6 +81,7 @@ impl<'a> Window<'a> {
     pub fn empty() -> Self {
         Self {
             buf: WeakSliceMut::empty(),
+            size: 0,
             have: 0,
             next: 0,
         }
@@ -81,6 +98,10 @@ impl<'a> Window<'a> {
 
     pub fn as_ptr(&self) -> *const u8 {
         self.buf.as_ptr()
+    }
+
+    pub fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.buf.as_mut_ptr()
     }
 
     #[cfg(test)]
@@ -170,6 +191,7 @@ impl<'a> Window<'a> {
 
         Some(Self {
             buf: unsafe { WeakSliceMut::from_raw_parts_mut(ptr.as_ptr(), len) },
+            size: 1 << window_bits,
             have: 0,
             next: 0,
         })
@@ -182,6 +204,7 @@ impl<'a> Window<'a> {
 
         Self {
             buf: unsafe { WeakSliceMut::from_raw_parts_mut(ptr, len) },
+            size: self.size,
             have: self.have,
             next: self.next,
         }
@@ -197,7 +220,7 @@ impl<'a> Window<'a> {
 mod test {
     use super::*;
 
-    fn init_window(window_bits_log2: usize) -> Window<'static> {
+    fn alloc_window(window_bits_log2: usize) -> Window<'static> {
         let mut window = Window::new_in(&crate::allocate::RUST, window_bits_log2).unwrap();
         window.have = 0;
         window.next = 0;
@@ -206,22 +229,24 @@ mod test {
 
     #[test]
     fn window_init() {
-        let window = init_window(2);
+        let window = alloc_window(2);
         assert_eq!(window.size(), 4);
         assert_eq!(window.have(), 0);
         assert!(!window.is_empty());
         let start = window.as_ptr();
         let size = window.size();
+        let buffer_size = window.buf.len();
         let (ptr, len) = window.into_raw_parts();
         assert_eq!(ptr.cast_const(), start);
         assert!(len >= size); // >= because the impl is allowed to add padding to the internal buffer
+        unsafe { crate::allocate::RUST.deallocate(ptr, buffer_size) }
     }
 
     #[test]
     fn extend_in_bounds() {
         let mut checksum = 0;
 
-        let mut window = init_window(4);
+        let mut window = alloc_window(4);
 
         window.extend_adler32(&[1; 5], &mut checksum);
         assert_eq!(window.have, 5);
@@ -251,7 +276,7 @@ mod test {
     fn extend_crosses_bounds() {
         let mut checksum = 0;
 
-        let mut window = init_window(2);
+        let mut window = alloc_window(2);
 
         window.extend_adler32(&[1; 3], &mut checksum);
         assert_eq!(window.have, 3);
@@ -281,7 +306,7 @@ mod test {
     fn extend_out_of_bounds() {
         let mut checksum = 0;
 
-        let mut window = init_window(3);
+        let mut window = alloc_window(3);
 
         // adds 9 numbers, that won't fit into a window of size 8
         window.extend_adler32(&[1, 2, 3, 4, 5, 6, 7, 8, 9], &mut checksum);
@@ -294,10 +319,8 @@ mod test {
         assert_eq!(checksum, 10813485);
 
         unsafe {
-            crate::allocate::RUST.deallocate(
-                window.buf.as_mut_slice().as_mut_ptr(),
-                window.as_slice().len(),
-            )
+            crate::allocate::RUST
+                .deallocate(window.buf.as_mut_slice().as_mut_ptr(), window.buf.len())
         }
     }
 }

@@ -66,9 +66,9 @@ impl<'a> SymBuf<'a> {
         self.filled += 3;
     }
 
-    pub(crate) unsafe fn from_raw_parts(ptr: *mut u8, lit_bufsize: usize) -> Self {
+    pub(crate) unsafe fn from_raw_parts(ptr: *mut [u8; 3], lit_bufsize: usize) -> Self {
         Self {
-            buf: unsafe { WeakSliceMut::from_raw_parts_mut(ptr, lit_bufsize * 3) },
+            buf: unsafe { WeakSliceMut::from_raw_parts_mut(ptr.cast(), 3 * lit_bufsize) },
             filled: 0,
         }
     }
