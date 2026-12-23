@@ -2989,6 +2989,7 @@ dependencies = [
  "l10nregistry",
  "l10nregistry-ffi",
  "libz-rs-sys",
+ "libzstd-rs-sys",
  "locale_service_glue",
  "localization-ffi",
  "lockstore_ffi",
@@ -4355,6 +4356,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae1ae09f984d016f5437f7520c3b3f74347b5999396fd4aac1f6a64924b4eaea"
 dependencies = [
  "zlib-rs",
+]
+
+[[package]]
+name = "libzstd-rs-sys"
+version = "0.0.1-prerelease.2"
+source = "git+https://github.com/trifectatechfoundation/libzstd-rs-sys?rev=47ceb9dc3df4ca4d9cc46e4104dd4d85c26f14f2#47ceb9dc3df4ca4d9cc46e4104dd4d85c26f14f2"
+dependencies = [
+ "cc",
+ "libc",
 ]
 
 [[package]]

@@ -127,6 +127,7 @@ content_classifier_engine = { path = "../../../components/content-classifier/con
 
 libz-rs-sys = { version = "0.6", features = ["custom-prefix"], optional = true }
 zlib-rs = { version = "0.6", features = ["avx512"], optional = true }
+libzstd-rs-sys = { git = "https://github.com/trifectatechfoundation/libzstd-rs-sys", rev = "47ceb9dc3df4ca4d9cc46e4104dd4d85c26f14f2", default-features = false, features = ["rust-allocator", "export-symbols"], optional = true }
 
 gecko-trace = { path = "../../../components/gecko-trace" }
 
