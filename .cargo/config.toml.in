@@ -123,6 +123,11 @@ git = "https://github.com/servo/unicode-bidi"
 rev = "ca612daf1c08c53abe07327cb3e6ef6e0a760f0c"
 replace-with = "vendored-sources"
 
+[source."git+https://github.com/trifectatechfoundation/libzstd-rs-sys?rev=47ceb9dc3df4ca4d9cc46e4104dd4d85c26f14f2"]
+git = "https://github.com/trifectatechfoundation/libzstd-rs-sys"
+rev = "47ceb9dc3df4ca4d9cc46e4104dd4d85c26f14f2"
+replace-with = "vendored-sources"
+
 
 # Take advantage of the fact that cargo will treat lines starting with #
 # as comments to add preprocessing directives. This file can thus by copied

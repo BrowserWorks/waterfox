@@ -162,6 +162,9 @@ extern crate content_classifier_engine;
 #[cfg(feature = "libz-rs-sys")]
 extern crate libz_rs_sys;
 
+#[cfg(feature = "libzstd-rs-sys")]
+extern crate libzstd_rs_sys;
+
 extern crate gecko_trace;
 
 extern crate log;
