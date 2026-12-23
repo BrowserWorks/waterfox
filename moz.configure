@@ -954,6 +954,15 @@ option(
 
 set_config("USE_LIBZ_RS", True, when="USE_LIBZ_RS")
 
+option(
+    env="USE_LIBZSTD_RS",
+    default=False,
+    help="Use libzstd-rs-sys instead of the C Zstd decoder",
+    when=toolkit,
+)
+
+set_config("USE_LIBZSTD_RS", True, when="USE_LIBZSTD_RS")
+
 with only_when(cross_compiling):
     option(
         env="JS_BINARY",
