@@ -8,6 +8,16 @@ add_task(async function test_close_shortcut_disabled() {
     set: [["browser.closeShortcut.disabled", true]],
   });
 
+  const { CustomKeys } = ChromeUtils.importESModule(
+    "moz-src:///browser/components/customkeys/CustomKeys.sys.mjs"
+  );
+  registerCleanupFunction(() => {
+    CustomKeys.resetKey("key_close");
+    CustomKeys.resetKey("key_closeWindow");
+  });
+  CustomKeys.changeKey("key_close", { modifiers: "accel,alt", key: "W" });
+  CustomKeys.clearKey("key_closeWindow");
+
   let win = await BrowserTestUtils.openNewBrowserWindow();
   let doc = win.document;
 
@@ -23,6 +33,14 @@ add_task(async function test_close_shortcut_disabled() {
   ok(
     !doc.getElementById("menu_closeWindow").hasAttribute("key"),
     "Close window menu has no shortcut"
+  );
+
+  CustomKeys.resetKey("key_close");
+  CustomKeys.resetKey("key_closeWindow");
+  ok(!doc.getElementById("key_close"), "Reset respects disabled Close Tab");
+  ok(
+    !doc.getElementById("key_closeWindow"),
+    "Reset respects disabled Close Window"
   );
 
   await BrowserTestUtils.closeWindow(win);

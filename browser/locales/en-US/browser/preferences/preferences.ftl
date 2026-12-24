@@ -857,6 +857,10 @@ performance-default-content-process-count =
 browsing-group =
   .label = Browsing
 
+browsing-keyboard-shortcuts-link =
+    .label = Customize keyboard shortcuts
+    .description = Clear or reassign individual browser shortcuts so websites can use those keys when available.
+
 browsing-use-smooth-scrolling =
     .label = Use smooth scrolling
     .accesskey = m

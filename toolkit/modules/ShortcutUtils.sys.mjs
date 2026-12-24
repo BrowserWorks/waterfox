@@ -59,13 +59,13 @@ export var ShortcutUtils = {
     let elemString = this.getModifierString(aElemKey.getAttribute("modifiers"));
     let key = this.getKeyString(
       aElemKey.getAttribute("keycode"),
-      aElemKey.getAttribute("key")
+      aElemKey.getAttribute("key") || aElemKey.getAttribute("charcode")
     );
     if (!key) {
       console.warn(
         "Key element",
         aElemKey,
-        'is missing "key" and "keycode" attributes necessary to define a shortcut'
+        'has no "key", "charcode" or "keycode" to define a shortcut'
       );
       return "";
     }

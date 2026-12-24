@@ -8,7 +8,7 @@ import { JSONFile } from "resource://gre/modules/JSONFile.sys.mjs";
 // We include data-l10n-id because keys are often specified using Fluent. Note
 // that we deliberately remove data-l10n-id when a key is customized because
 // otherwise, Fluent would overwrite the customization.
-const ATTRS = ["data-l10n-id", "key", "keycode", "modifiers"];
+const ATTRS = ["data-l10n-id", "key", "charcode", "keycode", "modifiers"];
 
 // The original keys for any shortcuts that have been customized. This is used
 // to identify whether a shortcut has been customized, as well as to reset a
@@ -260,10 +260,9 @@ export const CustomKeys = {
     if (origKey.modifiers) {
       data.modifiers = origKey.modifiers;
     }
-    if (origKey.key) {
-      data.key = origKey.key;
-    }
-    if (origKey.keycode) {
+    if (origKey.key || origKey.charcode) {
+      data.key = origKey.key || origKey.charcode;
+    } else if (origKey.keycode) {
       data.keycode = origKey.keycode;
     }
     return data;
