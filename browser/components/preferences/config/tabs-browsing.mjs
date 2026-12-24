@@ -566,6 +566,15 @@ Preferences.addSetting({
   },
 });
 
+Preferences.addSetting({ id: "keyboardShortcutsLink" });
+
+const keyboardShortcutsLink = {
+  id: "keyboardShortcutsLink",
+  l10nId: "browsing-keyboard-shortcuts-link",
+  control: "moz-box-link",
+  controlAttrs: { href: "about:keyboard" },
+};
+
 SettingGroupManager.registerGroups({
   browserLayout: {
     subcategory: "layout",
@@ -706,6 +715,7 @@ SettingGroupManager.registerGroups({
     items: [
       { id: "useCursorNavigation", l10nId: "browsing-use-cursor-navigation" },
       { id: "searchStartTyping", l10nId: "browsing-search-on-start-typing" },
+      keyboardShortcutsLink,
       {
         id: "linkPreviewEnabled",
         l10nId: "link-preview-settings-enable",
@@ -802,6 +812,7 @@ SettingGroupManager.registerGroups({
     headingLevel: 1,
     hidden: srdEnabled,
     items: [
+      keyboardShortcutsLink,
       {
         id: "pictureInPictureToggleEnabled",
         l10nId: "browsing-picture-in-picture-toggle-enabled-2",

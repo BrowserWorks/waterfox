@@ -153,6 +153,82 @@ add_task(async function testClearKey() {
   CustomKeys.resetAll();
 });
 
+add_task(async function testClearedReservedShortcutReachesContent() {
+  await BrowserTestUtils.withNewTab("https://example.com/", async browser => {
+    await SpecialPowers.spawn(browser, [], () => {
+      content.addEventListener("keydown", event => {
+        if (event.getModifierState("Accel") && event.key.toLowerCase() == "t") {
+          event.preventDefault();
+          content.document.body.dataset.handled = event.defaultPrevented;
+        }
+      });
+    });
+
+    const id = "key_newNavigatorTab";
+    const tabCount = gBrowser.tabs.length;
+    CustomKeys.clearKey(id);
+    try {
+      EventUtils.synthesizeKey("t", { accelKey: true }, window);
+      await SpecialPowers.spawn(browser, [], async () => {
+        await ContentTaskUtils.waitForCondition(
+          () => content.document.body.dataset.handled == "true",
+          "The page received and canceled the cleared New Tab shortcut"
+        );
+      });
+      is(gBrowser.tabs.length, tabCount, "The browser did not open a tab");
+
+      CustomKeys.changeKey(id, {
+        modifiers: consts.unusedModifiers,
+        key: consts.unusedKey,
+      });
+      const opened = BrowserTestUtils.waitForEvent(
+        gBrowser.tabContainer,
+        "TabOpen"
+      );
+      EventUtils.synthesizeKey(consts.unusedKey, consts.unusedOptions, window);
+      const newTab = (await opened).target;
+      is(
+        gBrowser.tabs.length,
+        tabCount + 1,
+        "The reassigned shortcut opens a tab"
+      );
+      BrowserTestUtils.removeTab(newTab);
+    } finally {
+      CustomKeys.resetKey(id);
+    }
+  });
+});
+
+add_task(function testClearCharcodeShortcut() {
+  const keyset = document.createXULElement("keyset");
+  const key = document.createXULElement("key");
+  key.id = "testCharcodeShortcut";
+  key.setAttribute("charcode", consts.unusedKey);
+  key.setAttribute("modifiers", consts.unusedModifiers);
+  keyset.append(key);
+  document.body.append(keyset);
+  try {
+    CustomKeys.clearKey(key.id);
+    ok(!key.hasAttribute("charcode"), "No fallback binding remains for Gecko");
+    Assert.deepEqual(CustomKeys.getDefaultKey(key.id), {
+      key: consts.unusedKey,
+      modifiers: consts.unusedModifiers,
+    });
+  } finally {
+    CustomKeys.resetKey(key.id);
+    keyset.remove();
+  }
+  is(key.getAttribute("charcode"), consts.unusedKey, "Reset restores charcode");
+  const { ShortcutUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/ShortcutUtils.sys.mjs"
+  );
+  is(
+    ShortcutUtils.prettifyShortcut(key),
+    consts.unusedDisplay,
+    "The restored shortcut is visible in the editor"
+  );
+});
+
 // Test resetting a key.
 add_task(async function testResetKey() {
   is(
