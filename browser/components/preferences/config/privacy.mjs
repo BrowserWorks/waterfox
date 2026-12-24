@@ -50,6 +50,7 @@ const lazy = XPCOMUtils.declareLazy({
 
 const SANITIZE_ON_SHUTDOWN_PREFS_ONLY_V2 = [
   "privacy.clearOnShutdown_v2.browsingHistoryAndDownloads",
+  "privacy.clearOnShutdown_v2.formdata",
   "privacy.clearOnShutdown_v2.siteSettings",
 ];
 
@@ -385,6 +386,7 @@ Preferences.addAll([
   { id: "privacy.clearOnShutdown.downloads", type: "bool" },
   { id: "privacy.clearOnShutdown.sessions", type: "bool" },
   { id: "privacy.clearOnShutdown.formdata", type: "bool" },
+  { id: "privacy.clearOnShutdown_v2.formdata", type: "bool" },
   { id: "privacy.clearOnShutdown.siteSettings", type: "bool" },
   { id: "privacy.clearOnShutdown_v2.siteSettings", type: "bool" },
 
@@ -2734,8 +2736,7 @@ Preferences.addSetting({
 function isCookiesAndStorageClearingOnShutdown() {
   return (
     Preferences.get("privacy.sanitize.sanitizeOnShutdown").value &&
-    Preferences.get("privacy.clearOnShutdown_v2.cookiesAndStorage").value &&
-    Preferences.get("privacy.clearOnShutdown_v2.cache").value
+    Preferences.get("privacy.clearOnShutdown_v2.cookiesAndStorage").value
   );
 }
 
