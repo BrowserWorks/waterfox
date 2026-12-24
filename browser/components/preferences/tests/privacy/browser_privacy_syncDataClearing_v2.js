@@ -54,6 +54,10 @@ add_task(async function test_syncWithoutCustomPrefs() {
     "History cleaning pref is not set"
   );
   ok(
+    !Services.prefs.getBoolPref("privacy.clearOnShutdown_v2.formdata"),
+    "Enabling cookie clearing does not enable form data clearing"
+  );
+  ok(
     !Services.prefs.getBoolPref("privacy.clearOnShutdown_v2.siteSettings"),
     "Site settings cleaning pref is not set"
   );
@@ -101,6 +105,7 @@ add_task(async function test_syncWithoutCustomPrefs() {
   Services.prefs.clearUserPref(
     "privacy.clearOnShutdown_v2.browsingHistoryAndDownloads"
   );
+  Services.prefs.clearUserPref("privacy.clearOnShutdown_v2.formdata");
   Services.prefs.clearUserPref("privacy.clearOnShutdown_v2.siteSettings");
   Services.prefs.clearUserPref("privacy.clearOnShutdown_v2.cache");
   Services.prefs.clearUserPref("privacy.clearOnShutdown_v2.cookiesAndStorage");
@@ -240,6 +245,44 @@ add_task(async function test_syncWithCustomPrefs() {
     deleteOnCloseBox.checked,
     alwaysClearBox.checked,
     "AlwaysClear and deleteOnClose are in the same state, deselected"
+  );
+
+  BrowserTestUtils.removeTab(gBrowser.selectedTab);
+  await SpecialPowers.popPrefEnv();
+});
+
+add_task(async function test_cookieClearingWithoutCache() {
+  await SpecialPowers.pushPrefEnv({
+    set: [
+      ["privacy.sanitize.clearOnShutdown.hasMigratedToNewPrefs3", true],
+      ["privacy.sanitize.sanitizeOnShutdown", true],
+      ["privacy.clearOnShutdown_v2.cookiesAndStorage", true],
+      ["privacy.clearOnShutdown_v2.cache", false],
+      ["privacy.clearOnShutdown_v2.browsingHistoryAndDownloads", false],
+      ["privacy.clearOnShutdown_v2.siteSettings", false],
+      ["privacy.clearOnShutdown_v2.formdata", true],
+    ],
+  });
+  await openPreferencesViaOpenPreferencesAPI("panePrivacy", {
+    leaveOpen: true,
+  });
+  let checkbox = gBrowser.contentDocument.getElementById("deleteOnClose");
+  ok(checkbox.checked, "Cookie clearing is shown even when cache is kept");
+  ok(
+    !Services.prefs.getBoolPref("privacy.clearOnShutdown_v2.cache"),
+    "Opening settings does not enable cache clearing"
+  );
+
+  checkbox.click();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  ok(
+    !Services.prefs.getBoolPref("privacy.clearOnShutdown_v2.cookiesAndStorage"),
+    "Unchecking the box stops cookie clearing"
+  );
+  ok(
+    Services.prefs.getBoolPref("privacy.sanitize.sanitizeOnShutdown") &&
+      Services.prefs.getBoolPref("privacy.clearOnShutdown_v2.formdata"),
+    "Form data clearing stays active when it is the only remaining category"
   );
 
   BrowserTestUtils.removeTab(gBrowser.selectedTab);
