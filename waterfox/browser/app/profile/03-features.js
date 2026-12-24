@@ -4,7 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// New tab page: keep the standard layout, with stories and ads disabled.
+// New tab page: keep the standard layout, with stories opt-in and ads disabled.
 pref("browser.newtabpage.activity-stream.asrouter.providers.cfr", "{}", locked);
 pref("browser.newtabpage.activity-stream.asrouter.providers.message-groups", "{}", locked);
 pref("browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments", "{}", locked);
@@ -14,8 +14,8 @@ pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false
 pref("browser.newtabpage.activity-stream.default.sites", "", locked);
 pref("browser.newtabpage.activity-stream.discoverystream.enabled", true);
 pref("browser.newtabpage.activity-stream.feeds.section.highlights", true);
-pref("browser.newtabpage.activity-stream.feeds.section.topstories", false, locked);
-pref("browser.newtabpage.activity-stream.feeds.system.topstories", false, locked);
+pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+pref("browser.newtabpage.activity-stream.feeds.system.topstories", true);
 pref("services.sync.prefs.sync.browser.newtabpage.activity-stream.feeds.section.topstories", false, locked);
 pref("browser.newtabpage.activity-stream.discoverystream.sections.personalization.inferred.enabled", false, locked);
 pref("browser.newtabpage.activity-stream.discoverystream.endpoints", "https://merino.services.mozilla.com/", locked);

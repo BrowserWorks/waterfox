@@ -629,6 +629,8 @@ describe("DiscoveryStreamFeed", () => {
       fakeDiscoveryStream = {
         Prefs: {
           values: {
+            "feeds.section.topstories": true,
+            "feeds.system.topstories": true,
             "discoverystream.spocs.startupCache.enabled": true,
           },
         },
@@ -659,6 +661,39 @@ describe("DiscoveryStreamFeed", () => {
       await feed.loadComponentFeeds(feed.store.dispatch);
 
       assert.notCalled(feed.store.dispatch);
+    });
+
+    it("discards a response that arrives after opt-out", async () => {
+      sandbox.stub(feed, "getComponentFeed").resolves({ data: "late" });
+      sandbox.spy(feed.store, "dispatch");
+      const pending = feed.loadComponentFeeds(feed.store.dispatch);
+      fakeDiscoveryStream.Prefs.values["feeds.section.topstories"] = false;
+      await pending;
+      assert.calledOnce(feed.getComponentFeed);
+      assert.notCalled(feed.cache.set);
+      assert.notCalled(feed.store.dispatch);
+    });
+
+    it("does not restore a previous feed after a quick off-on cycle", async () => {
+      sandbox.stub(feed.cache, "get").resolves({});
+      const sendUpdate = sandbox.spy();
+      const started = Promise.withResolvers();
+      const response = Promise.withResolvers();
+      sandbox.stub(feed, "fetchFromEndpoint").callsFake(() => {
+        started.resolve();
+        return response.promise;
+      });
+      const pending = feed.loadComponentFeeds(sendUpdate);
+      await started.promise;
+      const name = "feeds.section.topstories";
+      fakeDiscoveryStream.Prefs.values[name] = false;
+      await feed.onPrefChangedAction({ data: { name, value: false } });
+      fakeDiscoveryStream.Prefs.values[name] = true;
+      feed.cache.set.resetHistory();
+      response.resolve({ data: [] });
+      await pending;
+      assert.notCalled(sendUpdate);
+      assert.notCalled(feed.cache.set);
     });
 
     it("should populate feeds cache", async () => {
@@ -695,6 +730,7 @@ describe("DiscoveryStreamFeed", () => {
       sandbox.stub(feed.cache, "get").returns(Promise.resolve(fakeCache));
       sandbox.stub(global.Promise, "all").resolves();
       fakeDiscoveryStream = {
+        Prefs: fakeDiscoveryStream.Prefs,
         DiscoveryStream: {
           layout: [
             {
@@ -720,6 +756,14 @@ describe("DiscoveryStreamFeed", () => {
   });
 
   describe("#getComponentFeed", () => {
+    it("does not fetch on a retry after stories are turned off", async () => {
+      feed.store.getState().Prefs.values["feeds.section.topstories"] = false;
+      sandbox.stub(feed.cache, "get").resolves({});
+      sandbox.stub(feed, "fetchFromEndpoint");
+      await feed.retryFeed({ url: DUMMY_ENDPOINT });
+      assert.notCalled(feed.fetchFromEndpoint);
+    });
+
     it("should fetch fresh feed data if cache is empty", async () => {
       const fakeCache = {};
       sandbox.stub(feed.cache, "get").returns(Promise.resolve(fakeCache));
@@ -1285,7 +1329,9 @@ describe("DiscoveryStreamFeed", () => {
 
       assert.calledOnce(feed.clearSpocs);
     });
-    it("should call clearSpocs when top stories are turned off", async () => {
+    it("clears cached recommendations and spocs on opt-out", async () => {
+      sandbox.stub(feed.cache, "set").resolves();
+      sandbox.spy(feed.store, "dispatch");
       sandbox.stub(feed, "clearSpocs").returns(Promise.resolve());
       Prefs.values["feeds.section.topstories"] = false;
 
@@ -1295,6 +1341,10 @@ describe("DiscoveryStreamFeed", () => {
       });
 
       assert.calledOnce(feed.clearSpocs);
+      assert.calledWith(feed.cache.set, "feeds", {});
+      assert.calledWithMatch(feed.store.dispatch, {
+        type: at.DISCOVERY_STREAM_LAYOUT_RESET,
+      });
     });
   });
 

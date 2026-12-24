@@ -35,7 +35,7 @@ const GECKO_MIGRATION_PREF = "browser.migration.version";
 // Last Gecko profile data version written by the ESR140-based 6.6 line.
 const LAST_66_GECKO_VERSION = 155;
 const NOVA_PREF = "browser.nova.enabled";
-const MIGRATION_VERSION = 6;
+const MIGRATION_VERSION = 7;
 const SIDEBAR_MIGRATION_VERSION = 4;
 const SIDEBAR_REVAMP_PREF = "sidebar.revamp";
 const SIDEBAR_DEFAULT_LAUNCHER_VISIBLE_PREF =
@@ -151,6 +151,20 @@ export const WaterfoxGlue = {
   prepareProfileUpgrade() {
     lazy.ICloudPasswordsIntegration.init();
     const version = Services.prefs.getIntPref(MIGRATION_PREF, 0);
+    // Previously locked prefs can mask old user values. Reset them before
+    // New Tab starts, so unlocking stories cannot opt a profile in.
+    if (version < 7) {
+      for (const name of [
+        "feeds.system.topstories",
+        "feeds.section.topstories",
+        "activationWindow.temp.topStoriesUserValue",
+      ]) {
+        const pref = `browser.newtabpage.activity-stream.${name}`;
+        if (!Services.prefs.prefIsLocked(pref)) {
+          Services.prefs.clearUserPref(pref);
+        }
+      }
+    }
     if (version <= 0 || version >= SIDEBAR_MIGRATION_VERSION) {
       return;
     }

@@ -1375,7 +1375,11 @@ describe("PrefsFeed", () => {
 
         assert.calledTwice(feed.onPrefChanged);
         assert.calledWith(feed.onPrefChanged, "feeds.topsites", true);
-        assert.calledWith(feed.onPrefChanged, "feeds.section.topstories", true);
+        assert.calledWith(
+          feed.onPrefChanged,
+          "feeds.section.topstories",
+          false
+        );
       });
 
       it("should only broadcast for top stories if top sites had user value", () => {
@@ -1390,7 +1394,11 @@ describe("PrefsFeed", () => {
         feed.exitActivationWindowState();
 
         assert.calledOnce(feed.onPrefChanged);
-        assert.calledWith(feed.onPrefChanged, "feeds.section.topstories", true);
+        assert.calledWith(
+          feed.onPrefChanged,
+          "feeds.section.topstories",
+          false
+        );
         assert.neverCalledWith(feed.onPrefChanged, "feeds.topsites", true);
       });
 
@@ -1503,7 +1511,7 @@ describe("PrefsFeed", () => {
           feed.store.dispatch,
           sinon.match({
             type: at.PREF_CHANGED,
-            data: { name: "feeds.section.topstories", value: true },
+            data: { name: "feeds.section.topstories", value: false },
           })
         );
       });
@@ -1592,7 +1600,7 @@ describe("PrefsFeed", () => {
           .returns(defaultBranch);
       });
 
-      it("should reset defaults to true and restore user's top sites value", () => {
+      it("should reset defaults and restore user's top sites value", () => {
         feed._prefs.isSet = sinon.stub();
         feed._prefs.isSet
           .withArgs("activationWindow.temp.topSitesUserValue")
@@ -1608,7 +1616,7 @@ describe("PrefsFeed", () => {
         assert.calledWith(
           defaultBranch.setBoolPref,
           "feeds.section.topstories",
-          true
+          false
         );
         assert.calledWith(feed._prefs.set, "feeds.topsites", false);
         assert.calledWith(
@@ -1617,7 +1625,7 @@ describe("PrefsFeed", () => {
         );
       });
 
-      it("should reset defaults to true and restore user's top stories value", () => {
+      it("should reset defaults and restore user's top stories value", () => {
         feed._prefs.isSet = sinon.stub();
         feed._prefs.isSet
           .withArgs("activationWindow.temp.topSitesUserValue")
@@ -1633,7 +1641,7 @@ describe("PrefsFeed", () => {
         assert.calledWith(
           defaultBranch.setBoolPref,
           "feeds.section.topstories",
-          true
+          false
         );
         assert.calledWith(feed._prefs.set, "feeds.section.topstories", true);
         assert.calledWith(
@@ -1651,7 +1659,7 @@ describe("PrefsFeed", () => {
         assert.calledWith(
           defaultBranch.setBoolPref,
           "feeds.section.topstories",
-          true
+          false
         );
         assert.neverCalledWith(feed._prefs.set, "feeds.topsites");
         assert.neverCalledWith(feed._prefs.set, "feeds.section.topstories");
