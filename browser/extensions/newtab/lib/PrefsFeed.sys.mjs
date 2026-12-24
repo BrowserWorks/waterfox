@@ -772,11 +772,11 @@ export class PrefsFeed {
     lazy.logConsole.log("Exiting activation window state.", new Error().stack);
     this._prefs.reset(ACTIVATION_WINDOW_VARIANT_PREF);
 
-    // Always reset defaults back to true first
+    // Restore defaults before applying any user choices.
     const defaultBranch = Services.prefs.getDefaultBranch(
       this._prefs._branchStr
     );
-    lazy.logConsole.debug("Resetting default branch prefs to true");
+    lazy.logConsole.debug("Resetting default branch prefs");
     defaultBranch.setBoolPref(
       TOP_SITES_ENABLED_PREF,
       PREF_DEFAULT_VALUE_TOPSITES_ENABLED
@@ -797,7 +797,7 @@ export class PrefsFeed {
       `Temp prefs: topSites was disabled=${hasTopSitesTempPref}, topStories was disabled=${hasTopStoriesTempPref}`
     );
 
-    // Broadcast the default changes (if user hasn't set these prefs, they'll see true)
+    // Broadcast the defaults for prefs without a saved user choice.
     // If user has set them, setting user values below will trigger another broadcast
     if (!hasTopSitesTempPref) {
       lazy.logConsole.debug("Broadcasting top sites default change (true)");
@@ -813,11 +813,11 @@ export class PrefsFeed {
       );
     }
     if (!hasTopStoriesTempPref) {
-      lazy.logConsole.debug("Broadcasting top stories default change (true)");
+      lazy.logConsole.debug("Broadcasting top stories default change");
       // This is a programmatic change, not a user action, so don't track it
       this.onPrefChanged(
         TOP_STORIES_ENABLED_PREF,
-        true,
+        PREF_DEFAULT_VALUE_TOPSTORIES_ENABLED,
         /* isUserChange */ false
       );
     } else {

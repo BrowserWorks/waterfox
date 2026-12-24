@@ -123,7 +123,7 @@ const PREF_NEWTAB_REMOTE_RENDERER_ENABLED =
   "browser.newtabpage.activity-stream.remote-renderer.enabled";
 
 export const PREF_DEFAULT_VALUE_TOPSITES_ENABLED = true;
-export const PREF_DEFAULT_VALUE_TOPSTORIES_ENABLED = true;
+export const PREF_DEFAULT_VALUE_TOPSTORIES_ENABLED = false;
 
 export const WEATHER_OPTIN_REGIONS = [
   "AT", // Austria

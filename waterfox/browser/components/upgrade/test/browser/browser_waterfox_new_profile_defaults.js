@@ -22,7 +22,7 @@ const DEFAULT_SIDEBAR_TOOLS = [
 add_task(async function test_new_profile_sidebar_startup() {
   Assert.equal(
     Services.prefs.getIntPref(MIGRATION_PREF),
-    6,
+    7,
     "The new-profile migration ran"
   );
   Assert.ok(
@@ -70,4 +70,30 @@ add_task(async function test_new_profile_sidebar_startup() {
     !SidebarController.toolsAndExtensions.get("viewFeedsSidebar").disabled,
     "Feeds is enabled in the new-profile launcher"
   );
+});
+
+add_task(async function test_stories_require_local_opt_in() {
+  const { WaterfoxGlue } = ChromeUtils.importESModule(
+    "resource:///modules/WaterfoxGlue.sys.mjs"
+  );
+  const branch = "browser.newtabpage.activity-stream.";
+  const section = branch + "feeds.section.topstories";
+  const system = branch + "feeds.system.topstories";
+  const temporary = branch + "activationWindow.temp.topStoriesUserValue";
+  await SpecialPowers.pushPrefEnv({
+    set: [
+      [MIGRATION_PREF, 6],
+      [system, false],
+      [section, true],
+      [temporary, true],
+    ],
+  });
+  WaterfoxGlue.migrateUI();
+  ok(Services.prefs.getBoolPref(system), "The opt-in control is available");
+  ok(!Services.prefs.getBoolPref(section), "A stale value is not consent");
+  ok(!Services.prefs.prefHasUserValue(temporary), "No stale choice to restore");
+  Services.prefs.setBoolPref(section, true);
+  WaterfoxGlue.migrateUI();
+  ok(Services.prefs.getBoolPref(section), "A subsequent opt-in persists");
+  await SpecialPowers.popPrefEnv();
 });

@@ -140,6 +140,7 @@ export class DiscoveryStreamFeed {
   constructor() {
     // Internal state for checking if we've intialized all our data
     this.loaded = false;
+    this._storiesGeneration = 0;
 
     // Persistent cache for remote endpoint data.
     this.cache = new lazy.PersistentCache(CACHE_KEY, true);
@@ -879,10 +880,14 @@ export class DiscoveryStreamFeed {
         // We initially stub this out so we don't fetch dupes,
         // we then fill in with the proper object inside the promise.
         newFeeds[url] = {};
+        const generation = this._storiesGeneration;
         const feedPromise = this.getComponentFeed(url, isStartup);
 
         feedPromise
           .then(feed => {
+            if (generation !== this._storiesGeneration || !this.showStories) {
+              return;
+            }
             // I think we could reduce doing this for cache fetches.
             // Bug https://bugzilla.mozilla.org/show_bug.cgi?id=1606277
             // We can remove filterRecommendations once ESR catches up to bug 1932196
@@ -979,6 +984,7 @@ export class DiscoveryStreamFeed {
     // Reset the flag that indicates whether or not at least one API request
     // was issued to fetch the component feed in `getComponentFeed()`.
     this.componentFeedFetched = false;
+    const generation = this._storiesGeneration;
     const { newFeedsPromises, newFeeds } = this.buildFeedPromises(
       DiscoveryStream.layout,
       isStartup,
@@ -987,6 +993,9 @@ export class DiscoveryStreamFeed {
 
     // Each promise has a catch already built in, so no need to catch here.
     await Promise.all(newFeedsPromises);
+    if (generation !== this._storiesGeneration || !this.showStories) {
+      return;
+    }
     await this.cache.set("feeds", newFeeds);
     sendUpdate({
       type: at.DISCOVERY_STREAM_FEEDS_UPDATE,
@@ -1703,7 +1712,11 @@ export class DiscoveryStreamFeed {
 
   async retryFeed(feed) {
     const { url } = feed;
+    const generation = this._storiesGeneration;
     const newFeed = await this.getComponentFeed(url);
+    if (generation !== this._storiesGeneration || !this.showStories) {
+      return;
+    }
     this.store.dispatch(
       ac.BroadcastToContent({
         type: at.DISCOVERY_STREAM_FEED_UPDATE,
@@ -1732,7 +1745,11 @@ export class DiscoveryStreamFeed {
 
   // eslint-disable-next-line max-statements
   async getComponentFeed(feedUrl, isStartup) {
+    const generation = this._storiesGeneration;
     const cachedData = (await this.cache.get()) || {};
+    if (generation !== this._storiesGeneration || !this.showStories) {
+      return { data: { status: "failed" } };
+    }
     const prefs = this.store.getState().Prefs.values;
     const sectionsEnabled = prefs[PREF_SECTIONS_ENABLED];
     // Should we fetch /curated-recommendations over OHTTP
@@ -1751,6 +1768,9 @@ export class DiscoveryStreamFeed {
         options,
         merinoOhttpEnabled
       );
+      if (generation !== this._storiesGeneration) {
+        return null;
+      }
 
       if (feedResponse) {
         const { settings = {} } = feedResponse;
@@ -2536,8 +2556,15 @@ export class DiscoveryStreamFeed {
       case PREF_USER_TOPSTORIES:
       case PREF_SYSTEM_TOPSTORIES:
         if (!this.showStories) {
+          // Invalidate outstanding requests even if stories are re-enabled
+          // before their responses arrive.
+          this._storiesGeneration++;
           // Ensure we delete any remote data potentially related to spocs.
           this.clearSpocs();
+          this.store.dispatch(
+            ac.BroadcastToContent({ type: at.DISCOVERY_STREAM_LAYOUT_RESET })
+          );
+          await this.resetContentCache();
         }
         if (action.data.value) {
           this.enableStories();
