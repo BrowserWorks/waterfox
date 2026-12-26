@@ -3260,11 +3260,11 @@ dependencies = [
 
 [[package]]
 name = "happy-eyeballs"
-version = "0.6.0"
-source = "git+https://github.com/mozilla/happy-eyeballs?tag=v0.6.0#0807628db2bb90ced2c05e1f236473ee92719d22"
+version = "2.0.0"
+source = "git+https://github.com/mozilla/happy-eyeballs?tag=v2.0.0#e1cafefc315469ffca8d4302523eb6f012147aa9"
 dependencies = [
- "log",
  "thiserror 2.0.12",
+ "tracing",
  "url",
 ]
 
@@ -3275,13 +3275,11 @@ dependencies = [
  "firefox-on-glean",
  "gecko-profiler",
  "happy-eyeballs",
- "libc",
  "log",
  "nserror",
  "nsstring",
  "serde",
  "thin-vec",
- "winapi",
  "xpcom",
 ]
 

@@ -101,11 +101,14 @@ nsresult HappyEyeballsConnectionAttempt::CreateHappyEyeballs(
 
   // Restrict the protocols the Happy Eyeballs engine may attempt to those
   // enabled by prefs, so disabled protocols are never raced (from HTTPS
-  // records, IP hints, or alt-svc).
+  // records, IP hints, or alt-svc). NS_HTTP_DISALLOW_HTTP3 is set for
+  // transactions that can't use HTTP/3 (e.g. WebSocket upgrades), so honor it
+  // here too.
   happy_eyeballs::HttpVersions httpVersions{
       /* h1 */ true,
       /* h2 */ StaticPrefs::network_http_http2_enabled(),
-      /* h3 */ nsHttpHandler::IsHttp3Enabled(),
+      /* h3 */ nsHttpHandler::IsHttp3Enabled() &&
+          !(mCaps & NS_HTTP_DISALLOW_HTTP3),
   };
 
   LOG(
@@ -167,13 +170,31 @@ static Result<NetAddr, nsresult> ToNetAddr(
     case happy_eyeballs::IpAddr::Tag::V6:
       addr.inet6.family = AF_INET6;
       addr.inet6.port = port;
-      memcpy(&addr.inet6.ip, aIpAddr.v6._0, 16);
+      memcpy(&addr.inet6.ip, aIpAddr.v6.octets, 16);
+      addr.inet6.scope_id = aIpAddr.v6.scope_id;
       break;
     default:
       return Err(NS_ERROR_UNEXPECTED);
   }
 
   return addr;
+}
+
+static happy_eyeballs::IpAddr ToIpAddrV4(const NetAddr& aAddr) {
+  MOZ_ASSERT(aAddr.raw.family == AF_INET);
+  happy_eyeballs::IpAddr ip{};
+  ip.tag = happy_eyeballs::IpAddr::Tag::V4;
+  memcpy(ip.v4._0, &aAddr.inet.ip, 4);
+  return ip;
+}
+
+static happy_eyeballs::IpAddr ToIpAddrV6(const NetAddr& aAddr) {
+  MOZ_ASSERT(aAddr.raw.family == AF_INET6);
+  happy_eyeballs::IpAddr ip{};
+  ip.tag = happy_eyeballs::IpAddr::Tag::V6;
+  memcpy(ip.v6.octets, &aAddr.inet6.ip, 16);
+  ip.v6.scope_id = aAddr.inet6.scope_id;
+  return ip;
 }
 
 HappyEyeballsConnectionAttempt::ConnResultOutcome
@@ -706,8 +727,11 @@ void HappyEyeballsConnectionAttempt::DNSLookup(
             dns->NewAdditionalInfo(""_ns, mConnInfo->OriginPort(),
                                    getter_AddRefs(info));
           }
+          // aHostname is already port-prefixed for a non-443 origin. Resolve
+          // the origin instead and let nsHostResolver add the prefix, so it
+          // also keeps the origin host for a "." TargetName.
           rv = dns->AsyncResolveNative(
-              aHostname, nsIDNSService::RESOLVE_TYPE_HTTPSSVC,
+              mHost, nsIDNSService::RESOLVE_TYPE_HTTPSSVC,
               flags | nsIDNSService::RESOLVE_WANT_RECORD_ON_ERROR, info, this,
               gSocketTransportService, mConnInfo->GetOriginAttributes(),
               getter_AddRefs(request));
@@ -1739,31 +1763,23 @@ nsresult HappyEyeballsConnectionAttempt::OnARecord(nsIDNSRecord* aRecord,
     }
   }
 
-  nsresult rv;
-  if (NS_FAILED(status) || !addrRecord) {
-    nsTArray<NetAddr> emptyArray;
-    rv =
-        happy_eyeballs_process_dns_response_a(mHappyEyeballs, aId, &emptyArray);
-    if (NS_FAILED(rv)) {
-      return rv;
+  nsTArray<NetAddr> addresses;
+  if (addrRecord) {
+    if (NS_SUCCEEDED(status)) {
+      (void)addrRecord->GetAddresses(addresses);
     }
-    return ProcessHappyEyeballsOutput();
   }
 
-  nsTArray<NetAddr> addresses;
-  addrRecord->GetAddresses(addresses);
-
-  // Filter to only IPv4 addresses
-  nsTArray<NetAddr> ipv4Addresses;
+  nsTArray<happy_eyeballs::IpAddr> ipv4Addresses;
   for (const auto& addr : addresses) {
     if (addr.raw.family == AF_INET) {
       LOG(("Addr=[%s]", addr.ToString().get()));
-      ipv4Addresses.AppendElement(addr);
+      ipv4Addresses.AppendElement(ToIpAddrV4(addr));
     }
   }
 
-  rv = happy_eyeballs_process_dns_response_a(mHappyEyeballs, aId,
-                                             &ipv4Addresses);
+  nsresult rv = happy_eyeballs_process_dns_response_a(mHappyEyeballs, aId,
+                                                      &ipv4Addresses, false);
   if (NS_FAILED(rv)) {
     return rv;
   }
@@ -1786,31 +1802,23 @@ nsresult HappyEyeballsConnectionAttempt::OnAAAARecord(nsIDNSRecord* aRecord,
 
   nsCOMPtr<nsIDNSAddrRecord> addrRecord = do_QueryInterface(aRecord);
 
-  nsresult rv;
-  if (NS_FAILED(status) || !addrRecord) {
-    nsTArray<NetAddr> emptyArray;
-    rv = happy_eyeballs_process_dns_response_aaaa(mHappyEyeballs, aId,
-                                                  &emptyArray);
-    if (NS_FAILED(rv)) {
-      return rv;
+  nsTArray<NetAddr> addresses;
+  if (addrRecord) {
+    if (NS_SUCCEEDED(status)) {
+      (void)addrRecord->GetAddresses(addresses);
     }
-    return ProcessHappyEyeballsOutput();
   }
 
-  nsTArray<NetAddr> addresses;
-  addrRecord->GetAddresses(addresses);
-
-  // Filter to only IPv6 addresses
-  nsTArray<NetAddr> ipv6Addresses;
+  nsTArray<happy_eyeballs::IpAddr> ipv6Addresses;
   for (const auto& addr : addresses) {
     if (addr.raw.family == AF_INET6) {
       LOG(("Addr=[%s]", addr.ToString().get()));
-      ipv6Addresses.AppendElement(addr);
+      ipv6Addresses.AppendElement(ToIpAddrV6(addr));
     }
   }
 
-  rv = happy_eyeballs_process_dns_response_aaaa(mHappyEyeballs, aId,
-                                                &ipv6Addresses);
+  nsresult rv = happy_eyeballs_process_dns_response_aaaa(mHappyEyeballs, aId,
+                                                         &ipv6Addresses, false);
   if (NS_FAILED(rv)) {
     return rv;
   }
@@ -1842,7 +1850,7 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
   if (!httpsRecord || NS_FAILED(status)) {
     nsTArray<happy_eyeballs::ServiceInfo> emptyArray;
     (void)happy_eyeballs_process_dns_response_https(mHappyEyeballs, aId,
-                                                    &emptyArray);
+                                                    &emptyArray, false);
     return ProcessHappyEyeballsOutput();
   }
 
@@ -1866,7 +1874,7 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
   if (svcbRecords.IsEmpty()) {
     nsTArray<happy_eyeballs::ServiceInfo> emptyArray;
     (void)happy_eyeballs_process_dns_response_https(mHappyEyeballs, aId,
-                                                    &emptyArray);
+                                                    &emptyArray, false);
     return ProcessHappyEyeballsOutput();
   }
 
@@ -1882,6 +1890,7 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
     (void)svcbRecord->GetValues(values);
 
     nsTArray<nsCString> alpn;
+    bool noDefaultAlpn = false;
     nsTArray<RefPtr<nsINetAddr>> ipv4Hint;
     nsTArray<RefPtr<nsINetAddr>> ipv6Hint;
 
@@ -1895,6 +1904,7 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
           break;
         }
         case SvcParamKeyNoDefaultAlpn:
+          noDefaultAlpn = true;
           break;
         case SvcParamKeyIpv4Hint: {
           nsCOMPtr<nsISVCParamIPv4Hint> ipv4Param = do_QueryInterface(value);
@@ -1928,23 +1938,30 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
       }
     }
 
+    // The SVCB ALPN set includes the scheme default ("http/1.1") unless
+    // "no-default-alpn" is present (RFC 9460 Section 7.1.2).
+    if (!noDefaultAlpn &&
+        !svcInfo.alpn_http_versions.Contains(happy_eyeballs::HttpVersion::H1)) {
+      svcInfo.alpn_http_versions.AppendElement(happy_eyeballs::HttpVersion::H1);
+    }
+
     for (const auto& addr : ipv4Hint) {
       NetAddr netAddr;
       addr->GetNetAddr(&netAddr);
-      svcInfo.ipv4_hints.AppendElement(netAddr);
+      svcInfo.ipv4_hints.AppendElement(ToIpAddrV4(netAddr));
     }
 
     for (const auto& addr : ipv6Hint) {
       NetAddr netAddr;
       addr->GetNetAddr(&netAddr);
-      svcInfo.ipv6_hints.AppendElement(netAddr);
+      svcInfo.ipv6_hints.AppendElement(ToIpAddrV6(netAddr));
     }
 
     serviceInfos.AppendElement(std::move(svcInfo));
   }
 
   (void)happy_eyeballs_process_dns_response_https(mHappyEyeballs, aId,
-                                                  &serviceInfos);
+                                                  &serviceInfos, false);
   return ProcessHappyEyeballsOutput();
 }
 

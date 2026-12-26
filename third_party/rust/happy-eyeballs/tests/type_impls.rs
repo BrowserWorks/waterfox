@@ -1,5 +1,9 @@
+#![allow(clippy::disallowed_methods, reason = "tests may use Instant::now")]
+
 mod common;
 use common::*;
+
+use std::collections::HashSet;
 
 use happy_eyeballs::{
     ConnectionResult, EchConfig, HttpVersion, Id, Input, ServiceInfo, TargetName,
@@ -43,7 +47,7 @@ fn service_info_debug() {
 
     // With optional fields empty: conditional fields must not appear.
     let bare = ServiceInfo {
-        alpn_http_versions: Default::default(),
+        alpn_http_versions: HashSet::default(),
         ech_config: None,
         ipv4_hints: vec![],
         ipv6_hints: vec![],
@@ -66,7 +70,7 @@ fn happy_eyeballs_debug() {
     assert!(!s.contains("dns_queries"), "unexpected 'dns_queries': {s}");
 
     // After first process_output, dns_queries is populated.
-    let _ = he.process_output(now);
+    _ = he.process_output(now);
     let s = format!("{he:?}");
     assert!(s.contains("dns_queries"), "missing 'dns_queries': {s}");
 
@@ -76,22 +80,13 @@ fn happy_eyeballs_debug() {
 
     // Drive through DNS queries, feed HTTPS+ECH and AAAA to get a connection
     // attempt that carries ECH config.
-    he2.expect(
-        vec![
-            (None, Some(out_send_dns_https(Id::from(0)))),
-            (None, Some(out_send_dns_aaaa(Id::from(1)))),
-            (None, Some(out_send_dns_a(Id::from(2)))),
-            (
-                Some(in_dns_https_positive_ech(Id::from(0))),
-                Some(out_resolution_delay()),
-            ),
-        ],
-        now2,
-    );
+    expect_initial_dns_queries(&mut he2, now2);
+    he2.input(in_dns_https_positive_ech(Id::from(0)), now2);
+    he2.expect(out_resolution_delay(), now2);
 
     // AAAA arrives; connection attempt with ECH is emitted.
     he2.process_input(in_dns_aaaa_positive(Id::from(1)), now2);
-    let _ = he2.process_output(now2);
+    _ = he2.process_output(now2);
     let s = format!("{he2:?}");
     assert!(
         s.contains("connection_attempts"),

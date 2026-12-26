@@ -21,17 +21,17 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: mozilla/actions/rust@27cbe8fb5d338c2861b787e5de10410559065db1 # v1.1.3
+      - uses: mozilla/actions/rust@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
         with:
           components: llvm-tools
           tools: cargo-llvm-cov
           token: ${{ github.token }}
       - name: Run tests and determine coverage
         run: cargo llvm-cov test --codecov --output-path codecov.json
-      - uses: codecov/codecov-action@57e3a136b779b570ffcdbf80b3bdc90e7fab3de2 # v6.0.0
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: codecov.json
           fail_ci_if_error: false
@@ -42,34 +42,34 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
 
   rustfmt:
-    uses: mozilla/actions/.github/workflows/rustfmt.yml@95b043d77461064eed6fbffa7b3f240bcbf19d3b # v1.1.5
+    uses: mozilla/actions/.github/workflows/rustfmt.yml@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
 
   clippy:
-    uses: mozilla/actions/.github/workflows/clippy.yml@95b043d77461064eed6fbffa7b3f240bcbf19d3b # v1.1.5
+    uses: mozilla/actions/.github/workflows/clippy.yml@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
 
   deny:
-    uses: mozilla/actions/.github/workflows/deny.yml@27cbe8fb5d338c2861b787e5de10410559065db1 # v1.1.3
+    uses: mozilla/actions/.github/workflows/deny.yml@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
 
   machete:
-    uses: mozilla/actions/.github/workflows/machete.yml@95b043d77461064eed6fbffa7b3f240bcbf19d3b # v1.1.5
+    uses: mozilla/actions/.github/workflows/machete.yml@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
 
   semver:
     name: Check semver
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: mozilla/actions/semver@95b043d77461064eed6fbffa7b3f240bcbf19d3b # v1.1.5
+      - uses: mozilla/actions/semver@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
 
   mutants-pr:
     if: github.event_name == 'pull_request'
-    uses: mozilla/actions/.github/workflows/mutants-pr.yml@95b043d77461064eed6fbffa7b3f240bcbf19d3b # v1.1.5
+    uses: mozilla/actions/.github/workflows/mutants-pr.yml@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
 
   dependency-review:
     if: github.event_name == 'pull_request'
-    uses: mozilla/actions/.github/workflows/dependency-review.yml@312d300af3fb2b6551389bf1cb40b10e86294ec2 # v1.1.4
+    uses: mozilla/actions/.github/workflows/dependency-review.yml@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
 
   actionlint:
-    uses: mozilla/actions/.github/workflows/actionlint.yml@95b043d77461064eed6fbffa7b3f240bcbf19d3b # v1.1.5
+    uses: mozilla/actions/.github/workflows/actionlint.yml@42622e57e54d96514373f5234c0220b014e64740 # v3.1.1
     permissions:
       contents: read
       security-events: write # Required to upload SARIF results to GitHub

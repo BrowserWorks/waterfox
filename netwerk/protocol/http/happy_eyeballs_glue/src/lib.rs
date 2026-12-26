@@ -10,15 +10,11 @@ mod profiler;
 use nserror::{nsresult, NS_ERROR_INVALID_ARG, NS_ERROR_UNEXPECTED, NS_OK};
 use nsstring::{nsACString, nsCString};
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::num::NonZeroU32;
 use std::ptr;
 use std::time::{Duration, Instant};
 use thin_vec::ThinVec;
 use xpcom::{AtomicRefcnt, RefCounted};
-
-#[cfg(not(windows))]
-use libc::{AF_INET, AF_INET6};
-#[cfg(windows)]
-use winapi::shared::ws2def::{AF_INET, AF_INET6};
 
 #[repr(C)]
 pub enum IpPreference {
@@ -136,7 +132,8 @@ pub unsafe extern "C" fn happy_eyeballs_create(
 pub unsafe extern "C" fn happy_eyeballs_process_dns_response_a(
     he: *mut HappyEyeballs,
     id: u64,
-    addrs: *const ThinVec<NetAddr>,
+    addrs: *const ThinVec<IpAddr>,
+    stale: bool,
 ) -> nsresult {
     let Some(he) = (unsafe { he.as_mut() }) else {
         debug_assert!(false, "unexpected null he pointer");
@@ -148,14 +145,15 @@ pub unsafe extern "C" fn happy_eyeballs_process_dns_response_a(
         return NS_ERROR_INVALID_ARG;
     };
 
-    he.process_dns_response_a(id, addrs)
+    he.process_dns_response_a(id, addrs, stale)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn happy_eyeballs_process_dns_response_aaaa(
     he: *mut HappyEyeballs,
     id: u64,
-    addrs: *const ThinVec<NetAddr>,
+    addrs: *const ThinVec<IpAddr>,
+    stale: bool,
 ) -> nsresult {
     let Some(he) = (unsafe { he.as_mut() }) else {
         debug_assert!(false, "unexpected null he pointer");
@@ -167,7 +165,7 @@ pub unsafe extern "C" fn happy_eyeballs_process_dns_response_aaaa(
         return NS_ERROR_INVALID_ARG;
     };
 
-    he.process_dns_response_aaaa(id, addrs)
+    he.process_dns_response_aaaa(id, addrs, stale)
 }
 
 #[no_mangle]
@@ -175,6 +173,7 @@ pub unsafe extern "C" fn happy_eyeballs_process_dns_response_https(
     he: *mut HappyEyeballs,
     id: u64,
     service_infos: *const ThinVec<ServiceInfo>,
+    stale: bool,
 ) -> nsresult {
     let Some(he) = (unsafe { he.as_mut() }) else {
         debug_assert!(false, "unexpected null he pointer");
@@ -186,7 +185,7 @@ pub unsafe extern "C" fn happy_eyeballs_process_dns_response_https(
         return NS_ERROR_INVALID_ARG;
     };
 
-    he.process_dns_response_https(id, service_infos)
+    he.process_dns_response_https(id, service_infos, stale)
 }
 
 #[no_mangle]
@@ -261,52 +260,57 @@ pub struct HappyEyeballs {
 }
 
 impl HappyEyeballs {
-    fn process_dns_response_a(&mut self, id: u64, net_addrs: &ThinVec<NetAddr>) -> nsresult {
+    fn process_dns_response_a(
+        &mut self,
+        id: u64,
+        ip_addrs: &ThinVec<IpAddr>,
+        stale: bool,
+    ) -> nsresult {
         let id: happy_eyeballs::Id = id.into();
-        let mut addrs = Vec::with_capacity(net_addrs.len());
-        for na in net_addrs.iter() {
-            let family =
-                i32::from(unsafe { moz_netaddr_get_family((na as *const NetAddr).cast()) });
-            if family != AF_INET {
-                debug_assert!(false, "got {} instead of AF_INET in A record", family);
+        let mut addrs = Vec::with_capacity(ip_addrs.len());
+        for ip in ip_addrs {
+            let IpAddr::V4(octets) = ip else {
+                debug_assert!(false, "got IPv6 address in A record");
                 return NS_ERROR_UNEXPECTED;
-            }
-            let ip_be = unsafe { moz_netaddr_get_network_order_ip((na as *const NetAddr).cast()) };
-            let ipv4 = Ipv4Addr::from(u32::from_be(ip_be));
-            addrs.push(ipv4);
+            };
+            addrs.push(Ipv4Addr::from(*octets));
         }
 
-        self.profiler.dns_response(id, &addrs);
+        self.profiler.dns_response(id, addrs.iter(), stale);
         self.metrics.dns_response(id);
 
         let result = happy_eyeballs::DnsResult::A(Ok(addrs));
-        let input = happy_eyeballs::Input::DnsResult { id, result };
+        let input = happy_eyeballs::Input::DnsResult { id, result, stale };
         self.inner.process_input(input, Instant::now());
 
         NS_OK
     }
 
-    fn process_dns_response_aaaa(&mut self, id: u64, net_addrs: &ThinVec<NetAddr>) -> nsresult {
+    fn process_dns_response_aaaa(
+        &mut self,
+        id: u64,
+        ip_addrs: &ThinVec<IpAddr>,
+        stale: bool,
+    ) -> nsresult {
         let id: happy_eyeballs::Id = id.into();
-        let mut addrs = Vec::with_capacity(net_addrs.len());
-        for na in net_addrs.iter() {
-            let family =
-                i32::from(unsafe { moz_netaddr_get_family((na as *const NetAddr).cast()) });
-            if family != AF_INET6 {
-                debug_assert!(false, "got {} instead of AF_INET6 in AAAA record", family);
+        let mut addrs = Vec::with_capacity(ip_addrs.len());
+        for ip in ip_addrs {
+            let IpAddr::V6 { octets, scope_id } = ip else {
+                debug_assert!(false, "got IPv4 address in AAAA record");
                 return NS_ERROR_UNEXPECTED;
-            }
-            let p = unsafe { moz_netaddr_get_ipv6((na as *const NetAddr).cast()) };
-            let octs: [u8; 16] = unsafe { std::slice::from_raw_parts(p, 16).try_into().unwrap() };
-            let ipv6 = Ipv6Addr::from(octs);
-            addrs.push(ipv6);
+            };
+            addrs.push(happy_eyeballs::ScopedIpv6Addr::new(
+                Ipv6Addr::from(*octets),
+                NonZeroU32::new(*scope_id),
+            ));
         }
 
-        self.profiler.dns_response(id, &addrs);
+        self.profiler
+            .dns_response(id, addrs.iter().map(|a| a.ip), stale);
         self.metrics.dns_response(id);
 
         let result = happy_eyeballs::DnsResult::Aaaa(Ok(addrs));
-        let input = happy_eyeballs::Input::DnsResult { id, result };
+        let input = happy_eyeballs::Input::DnsResult { id, result, stale };
         self.inner.process_input(input, Instant::now());
 
         NS_OK
@@ -316,6 +320,7 @@ impl HappyEyeballs {
         &mut self,
         id: u64,
         service_infos: &ThinVec<ServiceInfo>,
+        stale: bool,
     ) -> nsresult {
         let id: happy_eyeballs::Id = id.into();
         let mut infos = Vec::new();
@@ -340,32 +345,21 @@ impl HappyEyeballs {
             };
 
             let mut ipv4_vec = Vec::new();
-            for na in &svc_info.ipv4_hints {
-                let family =
-                    i32::from(unsafe { moz_netaddr_get_family((na as *const NetAddr).cast()) });
-                debug_assert_eq!(family, AF_INET, "Expected IPv4 address in IPv4 hints");
-                if family != AF_INET {
+            for ip in &svc_info.ipv4_hints {
+                let IpAddr::V4(octets) = ip else {
+                    debug_assert!(false, "got IPv6 address in IPv4 hints");
                     return NS_ERROR_UNEXPECTED;
-                }
-                let ip_be =
-                    unsafe { moz_netaddr_get_network_order_ip((na as *const NetAddr).cast()) };
-                let ipv4 = Ipv4Addr::from(u32::from_be(ip_be));
-                ipv4_vec.push(ipv4);
+                };
+                ipv4_vec.push(Ipv4Addr::from(*octets));
             }
 
             let mut ipv6_vec = Vec::new();
-            for na in &svc_info.ipv6_hints {
-                let family =
-                    i32::from(unsafe { moz_netaddr_get_family((na as *const NetAddr).cast()) });
-                debug_assert_eq!(family, AF_INET6, "Expected IPv6 address in IPv6 hints");
-                if family != AF_INET6 {
+            for ip in &svc_info.ipv6_hints {
+                let IpAddr::V6 { octets, .. } = ip else {
+                    debug_assert!(false, "got IPv4 address in IPv6 hints");
                     return NS_ERROR_UNEXPECTED;
-                }
-                let p = unsafe { moz_netaddr_get_ipv6((na as *const NetAddr).cast()) };
-                let octs: [u8; 16] =
-                    unsafe { std::slice::from_raw_parts(p, 16).try_into().unwrap() };
-                let ipv6 = Ipv6Addr::from(octs);
-                ipv6_vec.push(ipv6);
+                };
+                ipv6_vec.push(Ipv6Addr::from(*octets));
             }
 
             let port = if svc_info.port == 0 {
@@ -385,11 +379,11 @@ impl HappyEyeballs {
             });
         }
 
-        self.profiler.dns_response_https(id, &infos);
+        self.profiler.dns_response_https(id, &infos, stale);
         self.metrics.dns_response_https(id, &infos);
 
         let result = happy_eyeballs::DnsResult::Https(Ok(infos));
-        let input = happy_eyeballs::Input::DnsResult { id, result };
+        let input = happy_eyeballs::Input::DnsResult { id, result, stale };
         self.inner.process_input(input, Instant::now());
 
         NS_OK
@@ -445,14 +439,17 @@ impl HappyEyeballs {
                 id,
                 hostname,
                 record_type,
+                allow_stale,
             }) => {
-                self.profiler.dns_query_started(id, record_type);
+                self.profiler
+                    .dns_query_started(id, record_type, allow_stale);
                 self.metrics.dns_query_started(id, record_type);
                 let hostname: String = hostname.into();
                 dns_hostname.assign(hostname.as_bytes());
                 *ret_event = Output::SendDnsQuery {
                     id: id.into(),
                     record_type: record_type.into(),
+                    allow_stale,
                 };
             }
             Some(happy_eyeballs::Output::Timer { duration, .. }) => {
@@ -470,18 +467,25 @@ impl HappyEyeballs {
                 endpoint,
                 is_ech_retry,
             }) => {
-                self.profiler.connection_attempt_started(id, &endpoint);
-                self.metrics.connection_attempt_started(id);
-                if let Some(ref ech) = endpoint.ech_config {
-                    ech_config.extend_from_slice(ech.as_ref());
+                if let Some(address) = endpoint.address() {
+                    self.profiler.connection_attempt_started(id, &endpoint);
+                    self.metrics.connection_attempt_started(id);
+                    if let Some(ref ech) = endpoint.ech_config {
+                        ech_config.extend_from_slice(ech.as_ref());
+                    }
+                    *ret_event = Output::AttemptConnection {
+                        id: id.into(),
+                        http_version: endpoint.http_version.into(),
+                        addr: address.into(),
+                        port: address.port(),
+                        is_ech_retry,
+                    };
+                } else {
+                    // Only the by-name resolution modes lack an address, and we
+                    // use the default `ResolutionMode::Ip`.
+                    debug_assert!(false, "connection attempt without an address");
+                    *ret_event = Output::None;
                 }
-                *ret_event = Output::AttemptConnection {
-                    id: id.into(),
-                    http_version: endpoint.http_version.into(),
-                    addr: endpoint.address.ip().into(),
-                    port: endpoint.address.port(),
-                    is_ech_retry,
-                };
             }
             Some(happy_eyeballs::Output::CancelConnection { id }) => {
                 self.profiler.connection_cancelled(id);
@@ -614,21 +618,28 @@ pub struct ServiceInfo {
     pub target_name: nsCString,
     pub alpn_http_versions: ThinVec<HttpVersion>,
     pub ech_config: ThinVec<u8>,
-    pub ipv4_hints: ThinVec<NetAddr>,
-    pub ipv6_hints: ThinVec<NetAddr>,
+    pub ipv4_hints: ThinVec<IpAddr>,
+    pub ipv6_hints: ThinVec<IpAddr>,
 }
 
 #[repr(C)]
 pub enum IpAddr {
     V4([u8; 4]),
-    V6([u8; 16]),
+    /// `scope_id` identifies the interface of a link-local address, 0 otherwise.
+    V6 {
+        octets: [u8; 16],
+        scope_id: u32,
+    },
 }
 
-impl From<std::net::IpAddr> for IpAddr {
-    fn from(ip: std::net::IpAddr) -> Self {
-        match ip {
-            std::net::IpAddr::V4(ipv4) => IpAddr::V4(ipv4.octets()),
-            std::net::IpAddr::V6(ipv6) => IpAddr::V6(ipv6.octets()),
+impl From<std::net::SocketAddr> for IpAddr {
+    fn from(addr: std::net::SocketAddr) -> Self {
+        match addr {
+            std::net::SocketAddr::V4(v4) => IpAddr::V4(v4.ip().octets()),
+            std::net::SocketAddr::V6(v6) => IpAddr::V6 {
+                octets: v6.ip().octets(),
+                scope_id: v6.scope_id(),
+            },
         }
     }
 }
@@ -644,6 +655,10 @@ pub enum Output {
     SendDnsQuery {
         id: u64,
         record_type: DnsRecordType,
+        /// Whether the resolver may answer this query from a stale (expired)
+        /// cache entry. `false` for the follow-up query that revalidates a
+        /// stale answer, which must come from a fresh lookup.
+        allow_stale: bool,
     },
     Timer {
         duration_ms: u64,
@@ -696,16 +711,4 @@ unsafe impl RefCounted for HappyEyeballs {
     unsafe fn release(&self) {
         happy_eyeballs_release(self);
     }
-}
-
-// Opaque interface to mozilla::net::NetAddr defined in DNS.h
-#[repr(C)]
-pub union NetAddr {
-    _private: [u8; 0],
-}
-
-extern "C" {
-    fn moz_netaddr_get_family(arg: *const NetAddr) -> u16;
-    fn moz_netaddr_get_network_order_ip(arg: *const NetAddr) -> u32;
-    fn moz_netaddr_get_ipv6(arg: *const NetAddr) -> *const u8;
 }
