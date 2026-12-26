@@ -559,6 +559,18 @@ nsresult nsHttpConnection::Activate(nsAHttpTransaction* trans, uint32_t caps,
     mBootstrappedTimings = TimingStruct();
   }
 
+  // A queued Alt-Svc request can land on the origin connection after a race.
+  if (nsHttpTransaction* hTrans = trans->QueryHttpTransaction()) {
+    nsHttpConnectionInfo* transCI = hTrans->ConnectionInfo();
+    int32_t connPort = mConnInfo->GetRoutedHost().IsEmpty()
+                           ? mConnInfo->OriginPort()
+                           : mConnInfo->RoutedPort();
+    if (!transCI->GetRoutedHost().IsEmpty() &&
+        transCI->RoutedPort() != connPort) {
+      hTrans->RemoveAltSvcUsedHeader();
+    }
+  }
+
   if (caps & NS_HTTP_LARGE_KEEPALIVE) {
     mDefaultTimeoutFactor = StaticPrefs::network_http_largeKeepaliveFactor();
   }

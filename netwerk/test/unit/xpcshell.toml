@@ -103,6 +103,8 @@ skip-if = [
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix",
 ]
 
+["test_altsvc_used_h1.js"]
+
 ["test_android_content_uri.js"]
 run-if = [
   "os == 'android'",
@@ -361,6 +363,13 @@ skip-if = [
 ["test_bug1984469.js"]
 
 ["test_bug2034752.js"]
+
+["test_bug2052534.js"]
+run-sequentially = ["true"] # http3server
+skip-if = [
+  "os == 'android'",
+  "os == 'win'",
+]
 
 ["test_bug_1918928.js"]
 run-if = [
