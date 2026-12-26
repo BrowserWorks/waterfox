@@ -32,6 +32,7 @@ struct IPCTypeRecord {
   TypeRecordResultType mData;
   uint32_t mTTL = 0;
   bool mIsTRR = false;
+  bool mFromStaleCache = false;
 };
 
 }  // namespace net
@@ -46,12 +47,14 @@ struct ParamTraits<mozilla::net::IPCTypeRecord> {
     WriteParam(aWriter, aParam.mData);
     WriteParam(aWriter, aParam.mTTL);
     WriteParam(aWriter, aParam.mIsTRR);
+    WriteParam(aWriter, aParam.mFromStaleCache);
   }
 
   static bool Read(MessageReader* aReader, paramType* aResult) {
     return ReadParam(aReader, &aResult->mData) &&
            ReadParam(aReader, &aResult->mTTL) &&
-           ReadParam(aReader, &aResult->mIsTRR);
+           ReadParam(aReader, &aResult->mIsTRR) &&
+           ReadParam(aReader, &aResult->mFromStaleCache);
   }
 };
 

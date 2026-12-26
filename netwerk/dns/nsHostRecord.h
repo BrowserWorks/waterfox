@@ -50,9 +50,15 @@ class nsResolveHostCallback
    *        the host record containing the results of the lookup
    * @param status
    *        if successful, |record| contains non-null results
+   * @param aFromStaleCache
+   *        true when this specific answer was served from a stale
+   *        (past-TTL, grace-period) cache entry. Captured per delivered answer
+   *        rather than read from the shared record, so it always describes the
+   *        result handed to this callback.
    */
   virtual void OnResolveHostComplete(nsHostResolver* resolver,
-                                     nsHostRecord* record, nsresult status) = 0;
+                                     nsHostRecord* record, nsresult status,
+                                     bool aFromStaleCache) = 0;
   /**
    * EqualsAsyncListener
    *
