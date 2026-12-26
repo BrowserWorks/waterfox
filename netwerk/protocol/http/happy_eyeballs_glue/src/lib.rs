@@ -64,8 +64,6 @@ pub unsafe extern "C" fn happy_eyeballs_create(
     alt_svc: *const ThinVec<AltSvc>,
     ip_preference: IpPreference,
     http_versions: HttpVersions,
-    resolution_delay_ms: u32,
-    connection_attempt_delay_ms: u32,
 ) -> nsresult {
     *result = ptr::null_mut();
 
@@ -92,12 +90,28 @@ pub unsafe extern "C" fn happy_eyeballs_create(
 
     let metrics = metrics::Metrics::new(&alt_svc_vec);
 
+    // Clamp the delays to at least 10ms to avoid excessive connection attempts,
+    // and the multiplier to at least 1 (it is a non-zero factor).
+    let resolution_delay_ms = std::cmp::max(
+        10,
+        static_prefs::pref!("network.http.happy_eyeballs_resolution_delay"),
+    );
+    let connection_attempt_delay_ms = std::cmp::max(
+        10,
+        static_prefs::pref!("network.http.happy_eyeballs_connection_attempt_delay"),
+    );
+    let connection_attempt_delay_multiplier = NonZeroU32::new(static_prefs::pref!(
+        "network.http.happy_eyeballs_connection_attempt_delay_multiplier"
+    ) as u32)
+    .unwrap_or(NonZeroU32::MIN);
+
     let network_config = happy_eyeballs::NetworkConfig {
         alt_svc: alt_svc_vec,
         ip: ip_preference.into(),
         http_versions: http_versions.into(),
         resolution_delay: Duration::from_millis(resolution_delay_ms as u64),
         connection_attempt_delay: Duration::from_millis(connection_attempt_delay_ms as u64),
+        connection_attempt_delay_multiplier,
         ..Default::default()
     };
 
@@ -453,14 +467,10 @@ impl HappyEyeballs {
                 };
             }
             Some(happy_eyeballs::Output::Timer { duration, .. }) => {
-                let duration_ms = match duration.as_millis() {
-                    0 => 1,
-                    ms => ms.try_into().unwrap_or_else(|_| {
-                        debug_assert!(false, "duration > u64::MAX");
-                        u64::MAX
-                    }),
-                };
-                *ret_event = Output::Timer { duration_ms };
+                let duration_us = u64::try_from(duration.as_micros())
+                    .unwrap_or(u64::MAX)
+                    .max(1);
+                *ret_event = Output::Timer { duration_us };
             }
             Some(happy_eyeballs::Output::AttemptConnection {
                 id,
@@ -661,7 +671,7 @@ pub enum Output {
         allow_stale: bool,
     },
     Timer {
-        duration_ms: u64,
+        duration_us: u64,
     },
     AttemptConnection {
         id: u64,
