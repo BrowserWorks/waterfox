@@ -103,6 +103,8 @@ skip-if = [
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix",
 ]
 
+["test_altsvc_proxy_dns_leak.js"]
+
 ["test_altsvc_used_h1.js"]
 
 ["test_android_content_uri.js"]
