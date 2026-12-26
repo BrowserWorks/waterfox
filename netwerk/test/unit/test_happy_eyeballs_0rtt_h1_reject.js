@@ -28,6 +28,9 @@ const { AppConstants } = ChromeUtils.importESModule(
 const { HttpServer } = ChromeUtils.importESModule(
   "resource://testing-common/httpd.sys.mjs"
 );
+const { TestUtils } = ChromeUtils.importESModule(
+  "resource://testing-common/TestUtils.sys.mjs"
+);
 var { setTimeout } = ChromeUtils.importESModule(
   "resource://gre/modules/Timer.sys.mjs"
 );
@@ -140,10 +143,11 @@ add_task(
     Assert.equal(wu.status, 200, "warm-up must return 200");
     Assert.equal(wu.resumed, false, "warm-up must be a fresh handshake");
 
-    // Give NSS time to persist the session ticket, then clear connections
-    // so the next request opens a new one (triggering 0-RTT).
-    // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
-    await new Promise(r => setTimeout(r, 500));
+    const nssTest = nss.QueryInterface(Ci.nsISSLTokensCacheTest);
+    await TestUtils.waitForCondition(
+      () => nssTest.countSSLTokens() >= 1,
+      "waiting for warm-up session ticket to be cached"
+    );
     Services.obs.notifyObservers(null, "net:cancel-all-connections");
     // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
     await new Promise(r => setTimeout(r, 200));

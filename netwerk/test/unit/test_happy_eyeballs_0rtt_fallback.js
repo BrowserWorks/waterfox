@@ -22,8 +22,11 @@ const { HttpServer } = ChromeUtils.importESModule(
 const { NodeHTTPServer } = ChromeUtils.importESModule(
   "resource://testing-common/NodeServer.sys.mjs"
 );
-var { setTimeout } = ChromeUtils.importESModule(
+var { clearTimeout, setTimeout } = ChromeUtils.importESModule(
   "resource://gre/modules/Timer.sys.mjs"
+);
+const { TestUtils } = ChromeUtils.importESModule(
+  "resource://testing-common/TestUtils.sys.mjs"
 );
 
 const override = Cc["@mozilla.org/network/native-dns-override;1"].getService(
@@ -274,6 +277,54 @@ add_task(
   }
 );
 
+async function checkTxnGone(host, checkFailure) {
+  const url = `https://${host}:8443/`;
+  const nss = Cc["@mozilla.org/psm;1"].getService(Ci.nsINSSComponent);
+  await nss.asyncClearSSLExternalAndInternalSessionCache();
+  const nssTest = nss.QueryInterface(Ci.nsISSLTokensCacheTest);
+
+  override.clearOverrides();
+  override.addIPOverride(host, "127.0.0.1");
+  Services.prefs.setBoolPref("network.dns.disableIPv6", true);
+
+  try {
+    const warmUp = await fetchNoThrow(url).promise;
+    Assert.ok(warmUp.ok, `${host} warm-up must succeed`);
+    await TestUtils.waitForCondition(
+      () => nssTest.countSSLTokens() >= 1,
+      "waiting for warm-up session ticket to be cached"
+    );
+
+    // Force a new connection so the next request attempts 0-RTT.
+    Services.obs.notifyObservers(null, "net:cancel-all-connections");
+    // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
+    await new Promise(r => setTimeout(r, 200));
+
+    const forceTxnGone = "network.http.0rtt_force_txn_gone_for_testing";
+    Services.prefs.setBoolPref(forceTxnGone, true);
+    try {
+      await checkFailure(fetchNoThrow(url));
+    } finally {
+      Services.prefs.clearUserPref(forceTxnGone);
+    }
+
+    // Recovery: networking stack must still be functional.
+    Services.obs.notifyObservers(null, "net:cancel-all-connections");
+    // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
+    await new Promise(r => setTimeout(r, 200));
+
+    const recovery = await fetchNoThrow(url).promise;
+    Assert.ok(recovery.ok, "recovery request should succeed");
+    Assert.equal(recovery.status, 200, "recovery request should return 200");
+  } finally {
+    Services.prefs.clearUserPref("network.dns.disableIPv6");
+    Services.obs.notifyObservers(null, "net:cancel-all-connections");
+    // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
+    await new Promise(r => setTimeout(r, 200));
+    override.clearOverrides();
+  }
+}
+
 add_task(
   {
     skip_if: () =>
@@ -283,70 +334,47 @@ add_task(
       mozinfo.socketprocess_networking,
   },
   async function test_he_0rtt_h2_txn_gone_closes_connection() {
-    const host = "0rtt-reject-h2.example.com";
-    const TLS_PORT = 8443;
-    const url = `https://${host}:${TLS_PORT}/`;
-
-    let nss = Cc["@mozilla.org/psm;1"].getService(Ci.nsINSSComponent);
-    await nss.asyncClearSSLExternalAndInternalSessionCache();
-
-    override.clearOverrides();
-    override.addIPOverride(host, "127.0.0.1");
-    Services.prefs.setBoolPref("network.dns.disableIPv6", true);
-
-    try {
-      // ── Warm-up: full H2 handshake, session ticket issued ──────────────
-      const wu = fetchNoThrow(url);
-      const wuResult = await wu.promise;
-      Assert.ok(wuResult.ok, "H2 warm-up must succeed");
-
-      // Wait for the session ticket to arrive and be cached.
-      // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
-      await new Promise(r => setTimeout(r, 1000));
-
-      // Wait for the H2 idle timeout (2 s, set in add_setup) to reclaim the
-      // warm-up session so the next connection is forced to race fresh.
-      // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
-      await new Promise(r => setTimeout(r, 3000));
-
-      // ── Test: H2 0-RTT rejected, pref forces the null-realTxn path ────
-      Services.prefs.setBoolPref(
-        "network.http.0rtt_force_txn_gone_for_testing",
-        true
-      );
-
-      const f = fetchNoThrow(url);
-      const result = await f.promise;
-
+    await checkTxnGone("0rtt-reject-h2.example.com", async ({ promise }) => {
+      const result = await promise;
       Assert.ok(!result.ok, "request should fail when null-txn path fires");
       Assert.equal(
         result.error,
         Cr.NS_ERROR_ABORT,
         "TCP connection should be closed cleanly with NS_ERROR_ABORT"
       );
+    });
+  }
+);
 
-      Services.prefs.clearUserPref(
-        "network.http.0rtt_force_txn_gone_for_testing"
-      );
-
-      // ── Recovery: networking stack must still be functional ────────────
-      Services.obs.notifyObservers(null, "net:cancel-all-connections");
-      // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
-      await new Promise(r => setTimeout(r, 200));
-
-      const r3 = fetchNoThrow(url);
-      const r3Result = await r3.promise;
-      Assert.ok(r3Result.ok, "recovery request should succeed");
-      Assert.equal(r3Result.status, 200, "recovery request should return 200");
-    } finally {
-      Services.prefs.clearUserPref(
-        "network.http.0rtt_force_txn_gone_for_testing"
-      );
-      Services.prefs.clearUserPref("network.dns.disableIPv6");
-      Services.obs.notifyObservers(null, "net:cancel-all-connections");
-      // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
-      await new Promise(r => setTimeout(r, 200));
-      override.clearOverrides();
-    }
+add_task(
+  {
+    skip_if: () =>
+      AppConstants.MOZ_SYSTEM_NSS ||
+      !gServerStarted ||
+      mozinfo.os == "android" ||
+      mozinfo.socketprocess_networking,
+  },
+  async function test_he_0rtt_h1_reject_txn_gone_no_assert() {
+    // Bug 2047480: rejected H1 early data must fail without hanging or
+    // asserting if the real transaction disappears before Finish0RTT.
+    await checkTxnGone("0rtt-reject-h1.example.com", async request => {
+      let timer;
+      try {
+        const result = await Promise.race([
+          request.promise,
+          new Promise(resolve => {
+            // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
+            timer = setTimeout(() => resolve(null), 10000);
+          }),
+        ]);
+        if (!result) {
+          request.chan.cancel(Cr.NS_ERROR_ABORT);
+        }
+        Assert.ok(result, "request must complete without hanging");
+        Assert.ok(!result.ok, "request should fail when the real txn is gone");
+      } finally {
+        clearTimeout(timer);
+      }
+    });
   }
 );

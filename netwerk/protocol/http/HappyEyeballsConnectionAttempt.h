@@ -9,6 +9,8 @@
 #include "nsAHttpConnection.h"
 #include "nsICancelable.h"
 #include "nsIDNSListener.h"
+#include "nsIDNSService.h"
+#include "nsRefPtrHashtable.h"
 #include "mozilla/Maybe.h"
 #include "mozilla/Result.h"
 #include "nsTHashSet.h"

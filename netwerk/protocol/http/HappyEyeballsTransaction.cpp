@@ -45,15 +45,15 @@ HappyEyeballsTransaction::HappyEyeballsTransaction(
 
 void HappyEyeballsTransaction::OnClientAuthCertificateRequested() {
   LOG(("HappyEyeballsTransaction::OnClientAuthCertificateRequested %p", this));
-  if (mClientAuthRequestedForwarder) {
-    mClientAuthRequestedForwarder();
+  if (ClientAuthForwarder forwarder = mClientAuthRequestedForwarder) {
+    forwarder();
   }
 }
 
 void HappyEyeballsTransaction::OnClientAuthCertificateSelected() {
   LOG(("HappyEyeballsTransaction::OnClientAuthCertificateSelected %p", this));
-  if (mClientAuthSelectedForwarder) {
-    mClientAuthSelectedForwarder();
+  if (ClientAuthForwarder forwarder = mClientAuthSelectedForwarder) {
+    forwarder();
   }
 }
 
@@ -76,8 +76,8 @@ void HappyEyeballsTransaction::OnTransportStatus(nsITransport* aTransport,
 
   // Forward to the owning HappyEyeballsConnectionAttempt for dedup +
   // propagation to the real transaction.
-  if (mStatusForwarder) {
-    mStatusForwarder(aTransport, aStatus, aProgress);
+  if (StatusForwarder forwarder = mStatusForwarder) {
+    forwarder(aTransport, aStatus, aProgress);
   }
 }
 
@@ -212,6 +212,12 @@ void HappyEyeballsTransaction::Transition(State aNext,
         }
       }
 
+      // An accepted 0-RTT request may already be fully sent, so ReadSegments
+      // may never run on the real transaction to refresh its security info.
+      if (Entered0RTT()) {
+        mRealTxn->RefreshSecurityInfoAfter0RTTAdopt();
+      }
+
       SetConnection(nullptr);
       // The HET no longer participates in 0-RTT coordination after adoption.
       // Break the RefPtr cycle between ZeroRttHandle::mWinner (RefPtr<HET>)
@@ -226,6 +232,11 @@ void HappyEyeballsTransaction::Transition(State aNext,
       MOZ_ASSERT(mState == State::Racing || mState == State::Adopted,
                  "Closed entry from Racing or Adopted only");
       mState = State::Closed;
+      // Release the attempt held by the forwarders on the socket thread.
+      // The establisher may release this transaction later on the main thread.
+      mStatusForwarder = nullptr;
+      mClientAuthRequestedForwarder = nullptr;
+      mClientAuthSelectedForwarder = nullptr;
       SpeculativeTransaction::Close(aReason);
       break;
   }

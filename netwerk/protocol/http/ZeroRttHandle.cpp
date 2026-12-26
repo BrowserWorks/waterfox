@@ -189,18 +189,13 @@ nsresult ZeroRttHandle::Finish0RTT(HappyEyeballsTransaction* aCaller,
     return NS_OK;
   }
 
-  if (mWinner) {
-    // Late Finish0RTT on a loser. Leave stream alone; loser's conn is
-    // being cancelled.
-    LOG(("ZeroRttHandle::Finish0RTT %p winner already declared; ignoring",
-         this));
+  if (mState != State::Open) {
+    // Cleanup clears mWinner and can also run without a winner when the real
+    // transaction is gone. A late loser must leave the stream alone either way.
+    LOG(("ZeroRttHandle::Finish0RTT %p handle not Open (state=%d); ignoring",
+         this, static_cast<int>(mState)));
     return NS_OK;
   }
-
-  // At this point we are about to declare a winner.  The handle must still be
-  // Open.
-  MOZ_ASSERT(mState == State::Open,
-             "Finish0RTT declaring winner on a non-Open handle");
 
   // H1/H2, alpnChanged=1: early data was sent for a protocol the server no
   //   longer speaks, so the request must restart.  For H2, Http2Session also
@@ -252,10 +247,10 @@ nsresult ZeroRttHandle::Finish0RTT(HappyEyeballsTransaction* aCaller,
       base = conn->HttpConnection();
     }
     Cleanup();
+
+    aCaller->Close(NS_ERROR_ABORT);
     if (base) {
       base->Close(NS_ERROR_ABORT);
-    } else {
-      aCaller->Close(NS_ERROR_ABORT);
     }
     return NS_OK;
   }

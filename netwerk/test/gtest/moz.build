@@ -57,6 +57,7 @@ UNIFIED_SOURCES += [
 SOURCES += [
     "TestCacheCrypto.cpp",
     "TestCacheEntryWriterHang.cpp",
+    "TestHappyEyeballsConnectionAttempt.cpp",
 ]
 
 if CONFIG["OS_TARGET"] == "WINNT":

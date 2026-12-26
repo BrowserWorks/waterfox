@@ -161,6 +161,7 @@ async function runHandshakeThenResume(host) {
   Services.obs.notifyObservers(null, "net:cancel-all-connections");
   // eslint-disable-next-line mozilla/no-arbitrary-setTimeout
   await new Promise(resolve => setTimeout(resolve, 200));
+  return r2;
 }
 
 add_task(
@@ -168,7 +169,8 @@ add_task(
     skip_if: () => AppConstants.MOZ_SYSTEM_NSS || !gServerStarted,
   },
   async function test_he_h2_0rtt_accepted_no_duplicate_on_the_wire() {
-    await runHandshakeThenResume("0rtt-accept-h2.example.com");
+    const r2 = await runHandshakeThenResume("0rtt-accept-h2.example.com");
+    Assert.ok(r2.resumed, "H2 securityInfo should report a resumed session");
     Assert.equal(stdCount, 1, "Fetch #1 arrived on the standard path");
     Assert.equal(earlyCount, 1, "Fetch #2 arrived as accepted 0-RTT");
   }
