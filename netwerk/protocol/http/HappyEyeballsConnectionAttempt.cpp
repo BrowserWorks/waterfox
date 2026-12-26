@@ -683,6 +683,11 @@ void HappyEyeballsConnectionAttempt::DNSLookup(
     happy_eyeballs::DnsRecordType aType,
     Result<nsIDNSService::DNSFlags, nsresult> aFlags, uint64_t aId,
     const nsACString& aHostname) {
+  if (aType != happy_eyeballs::DnsRecordType::Https &&
+      aHostname.Equals(mHost)) {
+    mOriginDnsLookupIds.Insert(aId);
+  }
+
   nsCOMPtr<nsIDNSService> dns = aFlags.isOk() ? GetOrInitDNSService() : nullptr;
 
   if (dns) {
@@ -1779,12 +1784,20 @@ nsresult HappyEyeballsConnectionAttempt::OnARecord(nsIDNSRecord* aRecord,
     }
   }
 
+  const bool origin = mOriginDnsLookupIds.Contains(aId);
   nsTArray<happy_eyeballs::IpAddr> ipv4Addresses;
   for (const auto& addr : addresses) {
     if (addr.raw.family == AF_INET) {
       LOG(("Addr=[%s]", addr.ToString().get()));
       ipv4Addresses.AppendElement(ToIpAddrV4(addr));
+      if (origin) {
+        mOriginAddresses.AppendElement(addr);
+      }
     }
+  }
+  if (origin) {
+    mOriginDnsLookupIds.Remove(aId);
+    MaybeBuildOriginCoalescingKeys();
   }
 
   nsresult rv = happy_eyeballs_process_dns_response_a(mHappyEyeballs, aId,
@@ -1820,12 +1833,20 @@ nsresult HappyEyeballsConnectionAttempt::OnAAAARecord(nsIDNSRecord* aRecord,
     }
   }
 
+  const bool origin = mOriginDnsLookupIds.Contains(aId);
   nsTArray<happy_eyeballs::IpAddr> ipv6Addresses;
   for (const auto& addr : addresses) {
     if (addr.raw.family == AF_INET6) {
       LOG(("Addr=[%s]", addr.ToString().get()));
       ipv6Addresses.AppendElement(ToIpAddrV6(addr));
+      if (origin) {
+        mOriginAddresses.AppendElement(addr);
+      }
     }
+  }
+  if (origin) {
+    mOriginDnsLookupIds.Remove(aId);
+    MaybeBuildOriginCoalescingKeys();
   }
 
   nsresult rv = happy_eyeballs_process_dns_response_aaaa(mHappyEyeballs, aId,
@@ -1834,6 +1855,21 @@ nsresult HappyEyeballsConnectionAttempt::OnAAAARecord(nsIDNSRecord* aRecord,
     return rv;
   }
   return ProcessHappyEyeballsOutput();
+}
+
+void HappyEyeballsConnectionAttempt::MaybeBuildOriginCoalescingKeys() {
+  if (!mOriginDnsLookupIds.IsEmpty() || mOriginAddresses.IsEmpty() ||
+      !StaticPrefs::network_http_http2_coalesce_hostnames() ||
+      (!StaticPrefs::network_http_http2_enabled() &&
+       !nsHttpHandler::IsHttp3Enabled())) {
+    return;
+  }
+
+  RefPtr<ConnectionEntry> entry(mEntry);
+  if (entry && entry->MaybeProcessCoalescingKeys(std::move(mOriginAddresses),
+                                                 mConnInfo->IsHttp3())) {
+    gHttpHandler->ConnMgr()->ProcessSpdyPendingQ(entry);
+  }
 }
 
 // Helper function to convert ALPN string to HttpVersion enum

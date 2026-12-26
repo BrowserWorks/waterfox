@@ -204,6 +204,7 @@ class HappyEyeballsConnectionAttempt final : public ConnectionAttempt,
   nsresult OnARecord(nsIDNSRecord* aRecord, nsresult status, uint64_t aId);
   nsresult OnAAAARecord(nsIDNSRecord* aRecord, nsresult status, uint64_t aId);
   nsresult OnHTTPSRecord(nsIDNSRecord* aRecord, nsresult status, uint64_t aId);
+  void MaybeBuildOriginCoalescingKeys();
 
   // Connection Attempt
   // Build a per-establisher HappyEyeballsTransaction wired up to forward
@@ -260,6 +261,9 @@ class HappyEyeballsConnectionAttempt final : public ConnectionAttempt,
   RefPtr<HappyEyeballs> mHappyEyeballs;
 
   nsCString mHost;
+  // Only the origin's own A/AAAA answers may authorize coalescing.
+  nsTHashSet<uint64_t> mOriginDnsLookupIds;
+  nsTArray<NetAddr> mOriginAddresses;
 
   nsRefPtrHashtable<nsPtrHashKey<nsICancelable>, DnsRequestInfo>
       mDnsRequestTable;

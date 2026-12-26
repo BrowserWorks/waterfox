@@ -9,8 +9,7 @@ let server;
 add_setup(async function test_setup() {
   do_get_profile();
   Services.prefs.setBoolPref("network.http.http2.enabled", true);
-  // TODO: Happy Eyeballs doesn't support connection coalescing yet.
-  Services.prefs.setBoolPref("network.http.happy_eyeballs_enabled", false);
+
   Services.prefs.setCharPref(
     "network.dns.localDomains",
     "foo.example.com, alt1.example.com"
@@ -99,7 +98,6 @@ add_setup(async function test_setup() {
 
 registerCleanupFunction(() => {
   Services.prefs.clearUserPref("network.http.http2.enabled");
-  Services.prefs.clearUserPref("network.http.happy_eyeballs_enabled");
   Services.prefs.clearUserPref("network.dns.localDomains");
 });
 

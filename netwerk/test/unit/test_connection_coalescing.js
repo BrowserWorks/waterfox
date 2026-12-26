@@ -22,11 +22,6 @@ let certdb = Cc["@mozilla.org/security/x509certdb;1"].getService(
 
 add_setup(async function setup() {
   addCertFromFile(certdb, "http2-ca.pem", "CTu,u,u");
-  // HE3 doesn't support connection coalescing yet.
-  Services.prefs.setBoolPref("network.http.happy_eyeballs_enabled", false);
-  registerCleanupFunction(async () => {
-    Services.prefs.clearUserPref("network.http.happy_eyeballs_enabled");
-  });
 });
 
 async function createServer() {
@@ -51,6 +46,10 @@ let IP2 = "127.0.0.2";
 if (AppConstants.platform == "macosx") {
   // OSX doesn't use 127.0.0.2 as a local interface
   IP2 = "::1";
+  if (Services.prefs.getBoolPref("network.http.happy_eyeballs_enabled")) {
+    // The 421 test needs IP1 to win the initial dual-stack race.
+    [IP1, IP2] = [IP2, IP1];
+  }
 } else if (AppConstants.platform == "android") {
   IP2 = "10.0.2.2";
 }
@@ -83,8 +82,9 @@ add_task(async function test_dontCoalesce() {
   override.clearOverrides();
   Services.dns.clearCache(true);
 
+  // foo and alt1 resolve to different single addresses, so Happy Eyeballs
+  // connects them to different IPs and they must not coalesce.
   override.addIPOverride("foo.example.com", IP1);
-  override.addIPOverride("foo.example.com", IP2);
   override.addIPOverride("alt1.example.com", IP2);
 
   let { addr: addr1 } = await openChan(
