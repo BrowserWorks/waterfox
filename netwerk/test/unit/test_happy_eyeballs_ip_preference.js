@@ -29,9 +29,9 @@ add_setup(function () {
   });
 });
 
-async function makeServer() {
+async function makeServer(port) {
   let server = new NodeHTTP2Server();
-  await server.start();
+  await server.start(port);
   await server.registerPathHandler("/", (req, resp) => {
     resp.writeHead(200, { "Content-Type": "text/plain" });
     resp.end("ok");
@@ -101,12 +101,7 @@ add_task(
 
     // Restart on the same port so the ConnectionEntry (keyed by host+port) is
     // reused, carrying the learned IPv4 preference.
-    let server2 = new NodeHTTP2Server();
-    await server2.start(port);
-    await server2.registerPathHandler("/", (req, resp) => {
-      resp.writeHead(200, { "Content-Type": "text/plain" });
-      resp.end("ok");
-    });
+    let server2 = await makeServer(port);
 
     // Both addresses are now offered — IPv4 should still win.
     override.clearOverrides();
@@ -122,5 +117,25 @@ add_task(
     );
 
     await server2.stop();
+
+    // The preferred family disappears. The next winner must replace it.
+    for (let addresses of [["::1"], ["127.0.0.1", "::1"]]) {
+      override.clearOverrides();
+      Services.dns.clearCache(true);
+      for (let address of addresses) {
+        override.addIPOverride("foo.example.com", address);
+      }
+      let next = await makeServer(port);
+      try {
+        let { addr } = await openChan(`https://foo.example.com:${port}/`);
+        Assert.equal(
+          addr,
+          "::1",
+          "IPv6 should replace the stale IPv4 preference"
+        );
+      } finally {
+        await next.stop();
+      }
+    }
   }
 );

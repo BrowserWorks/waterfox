@@ -21,6 +21,7 @@
 #include "nsDNSService2.h"
 #include "nsHttpConnectionMgr.h"
 #include "nsHttpHandler.h"
+#include "mozilla/net/NetworkConnectivityService.h"
 #include "nsQueryObject.h"
 #include "nsSocketTransport2.h"
 #include "nsSocketTransportService2.h"
@@ -84,13 +85,34 @@ HappyEyeballsConnectionAttempt::~HappyEyeballsConnectionAttempt() {
   LOG(("HappyEyeballsConnectionAttempt dtor %p", this));
 }
 
+// Returns true if the network connectivity service has positively determined
+// that IPv6 is unreachable on the current network while IPv4 works. The UNKNOWN
+// state (probes still in flight) is intentionally treated as "no signal" so we
+// stay optimistic.
+static bool ShouldPreferIPv4DueToNoIPv6Connectivity() {
+  RefPtr<NetworkConnectivityService> ncs =
+      NetworkConnectivityService::GetSingleton();
+  if (!ncs) {
+    return false;
+  }
+  return ncs->GetIPv6() == nsINetworkConnectivityService::NOT_AVAILABLE &&
+         ncs->GetIPv4() == nsINetworkConnectivityService::OK;
+}
+
 nsresult HappyEyeballsConnectionAttempt::CreateHappyEyeballs(
     ConnectionEntry* ent) {
   happy_eyeballs::IpPreference ipPref =
       happy_eyeballs::IpPreference::DualStackPreferV6;
   if (mConnInfo->GetIPv6Disabled()) {
     ipPref = happy_eyeballs::IpPreference::Ipv4Only;
+  } else if (mConnInfo->GetIPv4Disabled()) {
+    ipPref = happy_eyeballs::IpPreference::Ipv6Only;
+  } else if (StaticPrefs::network_dns_disableIPv6()) {
+    ipPref = happy_eyeballs::IpPreference::Ipv4Only;
   } else if (ent->PreferenceKnown() && ent->mPreferIPv4) {
+    ipPref = happy_eyeballs::IpPreference::DualStackPreferV4;
+  } else if (!ent->PreferenceKnown() &&
+             ShouldPreferIPv4DueToNoIPv6Connectivity()) {
     ipPref = happy_eyeballs::IpPreference::DualStackPreferV4;
   }
 
@@ -1264,6 +1286,11 @@ void HappyEyeballsConnectionAttempt::EnterSucceeded() {
   RefPtr<ConnectionEntry> entry(mEntry);
   MOZ_ASSERT(entry);
 
+  // RecordIPFamilyPreference only sets a preference if none is known.
+  if ((mAddrFamily == AF_INET && entry->mPreferIPv6) ||
+      (mAddrFamily == AF_INET6 && entry->mPreferIPv4)) {
+    entry->ResetIPFamilyPreference();
+  }
   entry->RecordIPFamilyPreference(mAddrFamily);
 
   TimeStamp dnsLookupStart, dnsLookupEnd;
