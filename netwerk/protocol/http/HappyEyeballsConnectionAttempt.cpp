@@ -221,6 +221,17 @@ void HappyEyeballsConnectionAttempt::ReleaseRealTransaction(
     return;
   }
   if (nsHttpTransaction* trans = mTransaction->QueryHttpTransaction()) {
+    // Another attempt may have won and dispatched this still-pending
+    // transaction onto its connection (e.g. via DispatchSpdyPendingQ). Once it
+    // has a connection it's no longer ours to close.
+    if (trans->Connection()) {
+      LOG(
+          ("HappyEyeballsConnectionAttempt::ReleaseRealTransaction %p skipping "
+           "Close — real transaction already dispatched to a connection",
+           this));
+      mTransaction = nullptr;
+      return;
+    }
     if (aEntry) {
       aEntry->RemoveTransFromPendingQ(trans);
     }
@@ -1221,6 +1232,12 @@ void HappyEyeballsConnectionAttempt::ProcessUDPConn(
       nsHttpTransaction* trans = mTransaction->QueryHttpTransaction();
       if (trans && trans->IsDone()) {
         LOG(("ProcessUDPConn transaction already done, not activating"));
+      } else if (trans && trans->Connection()) {
+        // Another racing attempt already dispatched this transaction onto a
+        // connection (cf. bug 2048392 / bug 2048294); don't re-activate it.
+        LOG(
+            ("ProcessUDPConn transaction already dispatched to a connection, "
+             "not activating"));
       } else {
         rv = aConn->Activate(mTransaction, mCaps, 0);
         if (NS_SUCCEEDED(rv)) {
@@ -1298,13 +1315,18 @@ void HappyEyeballsConnectionAttempt::EnterSucceeded() {
         // connection. Guard against double-queuing (which would trip
         // CheckTransInPendingQueue's assertion in AddTransaction) by checking
         // first.
-        RefPtr<PendingTransactionInfo> existing;
-        if (entry) {
-          existing = gHttpHandler->ConnMgr()->FindTransactionHelper(
-              /*removeWhenFound=*/false, entry, trans);
-        }
-        if (!existing) {
-          gHttpHandler->ConnMgr()->AddTransaction(trans, trans->Priority());
+        // If another racing attempt already dispatched this transaction onto a
+        // connection it's no longer ours to re-queue (cf. bug 2048392 /
+        // bug 2048294).
+        if (!trans->Connection()) {
+          RefPtr<PendingTransactionInfo> existing;
+          if (entry) {
+            existing = gHttpHandler->ConnMgr()->FindTransactionHelper(
+                /*removeWhenFound=*/false, entry, trans);
+          }
+          if (!existing) {
+            gHttpHandler->ConnMgr()->AddTransaction(trans, trans->Priority());
+          }
         }
         restartedFallback0Rtt = true;
         mTransaction = nullptr;
@@ -1486,15 +1508,20 @@ void HappyEyeballsConnectionAttempt::EnterDone() {
             mTransaction->QueryHttpTransaction()) {
       if (!realTransaction->Closed()) {
         realTransaction->FinishAdopted0RTT(/*aRestart=*/true);
-        RefPtr<ConnectionEntry> entry(mEntry);
-        RefPtr<PendingTransactionInfo> existing;
-        if (entry) {
-          existing = gHttpHandler->ConnMgr()->FindTransactionHelper(
-              /*removeWhenFound=*/false, entry, realTransaction);
-        }
-        if (!existing) {
-          gHttpHandler->ConnMgr()->AddTransaction(realTransaction,
-                                                  realTransaction->Priority());
+        // If another racing attempt already dispatched this transaction onto a
+        // connection it's no longer ours to re-queue (cf. bug 2048392 /
+        // bug 2048294).
+        if (!realTransaction->Connection()) {
+          RefPtr<ConnectionEntry> entry(mEntry);
+          RefPtr<PendingTransactionInfo> existing;
+          if (entry) {
+            existing = gHttpHandler->ConnMgr()->FindTransactionHelper(
+                /*removeWhenFound=*/false, entry, realTransaction);
+          }
+          if (!existing) {
+            gHttpHandler->ConnMgr()->AddTransaction(
+                realTransaction, realTransaction->Priority());
+          }
         }
       }
     }
