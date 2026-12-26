@@ -8372,25 +8372,27 @@ void nsHttpChannel::MaybeStartDNSPrefetch() {
       dnsFlags |= nsIDNSService::RESOLVE_BYPASS_CACHE;
     }
 
+    const bool happyEyeballs =
+        StaticPrefs::network_http_happy_eyeballs_enabled();
     bool unused;
     if (StaticPrefs::network_dns_use_https_rr_as_altsvc() && !mHTTPSSVCRecord &&
         !(mCaps & NS_HTTP_DISALLOW_HTTPS_RR) &&
         canUseHTTPSRRonNetwork(unused)) {
-      MOZ_ASSERT(!mHTTPSSVCRecord);
-
-      OriginAttributes originAttributes;
-      StoragePrincipalHelper::GetOriginAttributesForHTTPSRR(this,
-                                                            originAttributes);
-
-      RefPtr<nsDNSPrefetch> resolver =
-          new nsDNSPrefetch(mURI, originAttributes, nsIRequest::GetTRRMode());
+      // Happy Eyeballs uses the connection's origin attributes for all queries.
+      RefPtr<nsDNSPrefetch> resolver = mDNSPrefetch;
+      if (!happyEyeballs) {
+        OriginAttributes httpsAttrs;
+        StoragePrincipalHelper::GetOriginAttributesForHTTPSRR(this, httpsAttrs);
+        resolver =
+            new nsDNSPrefetch(mURI, httpsAttrs, nsIRequest::GetTRRMode());
+      }
       (void)resolver->FetchHTTPSSVC(mCaps & NS_HTTP_REFRESH_DNS, true,
                                     [](nsIDNSHTTPSSVCRecord*) {
                                       // Do nothing. This is a DNS prefetch.
                                     });
     }
 
-    if (StaticPrefs::network_http_happy_eyeballs_enabled()) {
+    if (happyEyeballs) {
       // Happy Eyeballs connects per-family, so issue per-family prefetches
       // (A and AAAA) that it can reuse instead of starting its own lookups.
       // Skip a family that won't be queried; with IPv6 disabled the AAAA

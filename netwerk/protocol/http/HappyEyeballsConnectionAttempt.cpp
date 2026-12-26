@@ -17,6 +17,7 @@
 #include "nsHttpTransaction.h"
 #include "HttpConnectionUDP.h"
 #include "nsIDNSAdditionalInfo.h"
+#include "nsIDNSByTypeRecord.h"
 #include "nsDNSService2.h"
 #include "nsHttpConnectionMgr.h"
 #include "nsHttpHandler.h"
@@ -473,7 +474,8 @@ nsresult HappyEyeballsConnectionAttempt::ProcessHappyEyeballsOutput() {
         LOG(("HappyEyeballsEvent::Tag::SendDnsQuery id=%" PRIu64 " hostname=%s",
              event.send_dns_query.id, dnsHostname.get()));
         DNSLookup(event.send_dns_query.record_type,
-                  SetupDnsFlags(event.send_dns_query.record_type),
+                  SetupDnsFlags(event.send_dns_query.record_type,
+                                event.send_dns_query.allow_stale),
                   event.send_dns_query.id, dnsHostname);
         break;
       }
@@ -551,13 +553,14 @@ nsresult HappyEyeballsConnectionAttempt::ProcessHappyEyeballsOutput() {
 
 Result<nsIDNSService::DNSFlags, nsresult>
 HappyEyeballsConnectionAttempt::SetupDnsFlags(
-    happy_eyeballs::DnsRecordType aType) {
+    happy_eyeballs::DnsRecordType aType, bool aAllowStale) {
   LOG(("HappyEyeballsConnectionAttempt::SetupDnsFlags [this=%p aType=%d] ",
        this, static_cast<uint32_t>(aType)));
 
   nsIDNSService::DNSFlags dnsFlags = nsIDNSService::RESOLVE_DEFAULT_FLAGS;
 
-  if (mCaps & NS_HTTP_REFRESH_DNS) {
+  // Revalidation must not return the same stale answer.
+  if (!aAllowStale || (mCaps & NS_HTTP_REFRESH_DNS)) {
     dnsFlags = nsIDNSService::RESOLVE_BYPASS_CACHE;
   }
 
@@ -578,28 +581,6 @@ HappyEyeballsConnectionAttempt::SetupDnsFlags(
       dnsFlags |= nsIDNSService::RESOLVE_DISABLE_IPV6;
       break;
   }
-
-  // Deal with IP hints later
-  /*if (ent->mConnInfo->HasIPHintAddress()) {
-    nsresult rv;
-    nsCOMPtr<nsIDNSService> dns;
-    dns = mozilla::components::DNS::Service(&rv);
-    if (NS_FAILED(rv)) {
-      return rv;
-    }
-
-    // The spec says: "If A and AAAA records for TargetName are locally
-    // available, the client SHOULD ignore these hints.", so we check if the DNS
-    // record is in cache before setting USE_IP_HINT_ADDRESS.
-    nsCOMPtr<nsIDNSRecord> record;
-    rv = dns->ResolveNative(
-        mPrimaryTransport.mHost, nsIDNSService::RESOLVE_OFFLINE,
-        mConnInfo->GetOriginAttributes(), getter_AddRefs(record));
-    if (NS_FAILED(rv) || !record) {
-      LOG(("Setting Socket to use IP hint address"));
-      dnsFlags |= nsIDNSService::RESOLVE_IP_HINT;
-    }
-  }*/
 
   dnsFlags |=
       nsIDNSService::GetFlagsFromTRRMode(NS_HTTP_TRR_MODE_FROM_FLAGS(mCaps));
@@ -1763,8 +1744,10 @@ nsresult HappyEyeballsConnectionAttempt::OnARecord(nsIDNSRecord* aRecord,
     }
   }
 
+  bool stale = false;
   nsTArray<NetAddr> addresses;
   if (addrRecord) {
+    (void)addrRecord->GetFromStaleCache(&stale);
     if (NS_SUCCEEDED(status)) {
       (void)addrRecord->GetAddresses(addresses);
     }
@@ -1779,7 +1762,7 @@ nsresult HappyEyeballsConnectionAttempt::OnARecord(nsIDNSRecord* aRecord,
   }
 
   nsresult rv = happy_eyeballs_process_dns_response_a(mHappyEyeballs, aId,
-                                                      &ipv4Addresses, false);
+                                                      &ipv4Addresses, stale);
   if (NS_FAILED(rv)) {
     return rv;
   }
@@ -1802,8 +1785,10 @@ nsresult HappyEyeballsConnectionAttempt::OnAAAARecord(nsIDNSRecord* aRecord,
 
   nsCOMPtr<nsIDNSAddrRecord> addrRecord = do_QueryInterface(aRecord);
 
+  bool stale = false;
   nsTArray<NetAddr> addresses;
   if (addrRecord) {
+    (void)addrRecord->GetFromStaleCache(&stale);
     if (NS_SUCCEEDED(status)) {
       (void)addrRecord->GetAddresses(addresses);
     }
@@ -1818,7 +1803,7 @@ nsresult HappyEyeballsConnectionAttempt::OnAAAARecord(nsIDNSRecord* aRecord,
   }
 
   nsresult rv = happy_eyeballs_process_dns_response_aaaa(mHappyEyeballs, aId,
-                                                         &ipv6Addresses, false);
+                                                         &ipv6Addresses, stale);
   if (NS_FAILED(rv)) {
     return rv;
   }
@@ -1846,11 +1831,15 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
                                                        uint64_t aId) {
   LOG(("HappyEyeballsConnectionAttempt::OnHTTPSRecord %p status=%x id=%" PRIu64,
        this, static_cast<uint32_t>(status), aId));
+  bool stale = false;
+  if (nsCOMPtr<nsIDNSByTypeRecord> byType = do_QueryInterface(aRecord)) {
+    (void)byType->GetFromStaleCache(&stale);
+  }
   nsCOMPtr<nsIDNSHTTPSSVCRecord> httpsRecord = do_QueryInterface(aRecord);
   if (!httpsRecord || NS_FAILED(status)) {
     nsTArray<happy_eyeballs::ServiceInfo> emptyArray;
     (void)happy_eyeballs_process_dns_response_https(mHappyEyeballs, aId,
-                                                    &emptyArray, false);
+                                                    &emptyArray, stale);
     return ProcessHappyEyeballsOutput();
   }
 
@@ -1874,7 +1863,7 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
   if (svcbRecords.IsEmpty()) {
     nsTArray<happy_eyeballs::ServiceInfo> emptyArray;
     (void)happy_eyeballs_process_dns_response_https(mHappyEyeballs, aId,
-                                                    &emptyArray, false);
+                                                    &emptyArray, stale);
     return ProcessHappyEyeballsOutput();
   }
 
@@ -1961,7 +1950,7 @@ nsresult HappyEyeballsConnectionAttempt::OnHTTPSRecord(nsIDNSRecord* aRecord,
   }
 
   (void)happy_eyeballs_process_dns_response_https(mHappyEyeballs, aId,
-                                                  &serviceInfos, false);
+                                                  &serviceInfos, stale);
   return ProcessHappyEyeballsOutput();
 }
 
