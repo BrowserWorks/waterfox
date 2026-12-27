@@ -181,7 +181,7 @@ static void ipred_cfl_c(pixel *dst, const ptrdiff_t stride,
                         const int16_t *ac, const int alpha
                         HIGHBD_DECL_SUFFIX)
 {
-    unsigned dc = dc_gen(topleft, width, height);
+    const unsigned dc = dc_gen(topleft, width, height);
     cfl_pred(dst, stride, width, height, dc, ac, alpha HIGHBD_TAIL_SUFFIX);
 }
 
@@ -678,7 +678,7 @@ cfl_ac_c(int16_t *ac, const pixel *ypx, const ptrdiff_t stride,
         for (; x < width; x++)
             ac[x] = ac[x - 1];
         ac += width;
-        ypx += PXSTRIDE(stride) << ss_ver;
+        ypx += PXSTRIDE(stride) * ((ptrdiff_t)1 << ss_ver);
     }
     for (; y < height; y++) {
         memcpy(ac, &ac[-width], width * sizeof(*ac));

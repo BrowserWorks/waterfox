@@ -1,4 +1,4 @@
-# Copyright © 2018-2024, VideoLAN and dav1d authors
+# Copyright © 2018-2026, VideoLAN and dav1d authors
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -23,7 +23,7 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 project('dav1d', ['c'],
-    version: '1.5.3',
+    version: '1.6.0',
     default_options: ['c_std=c99',
                       'warning_level=2',
                       'buildtype=release',
@@ -75,6 +75,7 @@ is_asm_enabled = (get_option('enable_asm') == true and
      host_machine.cpu_family() == 'x86' or
      (host_machine.cpu_family() == 'x86_64' and cc.get_define('__ILP32__').strip() == '')))
 cdata.set10('HAVE_ASM', is_asm_enabled)
+cdata.set10('CONFIG_ASM_DEBUG', get_option('asm_debug'))
 
 if is_asm_enabled and get_option('b_sanitize') == 'memory'
     error('asm causes false positive with memory sanitizer. Use \'-Denable_asm=false\'.')
@@ -99,6 +100,16 @@ optional_link_arguments = []
 if host_machine.system() in ['linux', 'gnu', 'emscripten']
     test_args += '-D_GNU_SOURCE'
     add_project_arguments('-D_GNU_SOURCE', language: 'c')
+endif
+
+if cc.get_id() == 'msvc'
+    # MSVC requires C11 for stdatomic.h, and currently also an experimental flag
+    msvc_c11_args = get_option('c_std') == 'c99' ? ['/std:c11'] : []
+    if cc.has_multi_arguments(msvc_c11_args + ['/experimental:c11atomics'])
+        msvc_c11_args += '/experimental:c11atomics'
+    endif
+    test_args += msvc_c11_args
+    add_project_arguments(msvc_c11_args, language: 'c')
 endif
 
 have_clock_gettime = false
@@ -146,7 +157,7 @@ if host_machine.system() == 'windows'
     rc_data.set('API_VERSION_MAJOR', dav1d_api_version_major)
     rc_data.set('API_VERSION_MINOR', dav1d_api_version_minor)
     rc_data.set('API_VERSION_REVISION', dav1d_api_version_revision)
-    rc_data.set('COPYRIGHT_YEARS', '2018-2025')
+    rc_data.set('COPYRIGHT_YEARS', '2018-2026')
 else
     thread_dependency = dependency('threads')
     thread_compat_dep = []
@@ -203,14 +214,9 @@ libm_dependency = cc.find_library('m', required: false)
 # Header checks
 
 stdatomic_dependencies = []
-if not cc.check_header('stdatomic.h')
-    if cc.get_id() == 'msvc'
-        # we have a custom replacement for MSVC
-        stdatomic_dependencies += declare_dependency(
-            include_directories : include_directories('include/compat/msvc'),
-        )
-    elif cc.compiles('''int main() { int v = 0; return __atomic_fetch_add(&v, 1, __ATOMIC_SEQ_CST); }''',
-                     name : 'GCC-style atomics', args : test_args)
+if not cc.check_header('stdatomic.h', args : test_args)
+    if cc.compiles('''int main() { int v = 0; return __atomic_fetch_add(&v, 1, __ATOMIC_SEQ_CST); }''',
+                   name : 'GCC-style atomics', args : test_args)
         stdatomic_dependencies += declare_dependency(
             include_directories : include_directories('include/compat/gcc'),
         )

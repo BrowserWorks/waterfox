@@ -44,6 +44,7 @@ if is_asm_enabled and checkasm_dependency.found()
 
     checkasm_sources = files(
         'checkasm/checkasm.c',
+        'checkasm/lf_mask.c',
         'checkasm/msac.c',
         'checkasm/pal.c',
         'checkasm/refmvs.c',
@@ -85,7 +86,6 @@ if is_asm_enabled and checkasm_dependency.found()
         build_by_default: false,
         dependencies: [
             thread_dependency,
-            libm_dependency,
             checkasm_dependency,
             ],
         c_args: checkasm_args,

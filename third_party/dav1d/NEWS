@@ -1,3 +1,91 @@
+Changes for 1.6.0 'Concorde':
+-----------------------------
+
+1.6.0 is a release of dav1d, focused on threading and maintenance:
+ - Rework the task scheduler to be mostly lock-free: explicit memory ordering
+   for progress tracking, a lock-free pending-task stack, and removal of the
+   per-frame mutex
+ - Reduce spurious thread wakeups, only signaling other threads when work is
+   actually available
+ - Improve frame threading throughput by creating loop filter masks in the
+   reconstruction pass, and reduce cross-frame waits and false sharing
+ - Fix rare task scheduling flaws that could stall or deadlock decoding
+ - Significant reduction in memory usage of frame threading block data,
+   loop filter levels and CDFs
+ - Skip CDEF work and synchronization on frames that don't use it
+ - Skip loop filter work on empty edge masks
+ - Optimize refmvs and palette color resolution
+ - AArch64: optimize film grain, and high bitdepth ipred_filter, MC and warp
+ - x86: optimize inter mask edges computation and AVX2 film grain, and avoid
+   store-to-load forwarding stalls in msac assembly
+ - Report event flags with the picture that is returned
+ - Fix the output of spatial layers, notably without temporal delimiters
+ - Report all decoding errors, with the correct data props, including for
+   frames missing tile data or showing a frame that failed to decode
+ - Fix a stack corruption crash in high bitdepth MC on x86-32 with unaligned
+   stacks (notably Windows)
+ - Fix out-of-bounds accesses with negative strides, in x86 emu_edge, and
+   when film grain is applied between pictures with different strides
+ - Fix a user data leak when sending empty data, and a missing clip in
+   x86-32 10bpc IDCT
+ - Reject frame dimensions exceeding the sequence header maximums, and tile
+   groups ending beyond the number of tiles
+ - Use the C11 atomics provided by MSVC
+ - CLI: add --help, improve the usage text, stricter argument parsing, and
+   better error messages in the failure paths
+
+
+Changes for 1.5.5 'Sonic':
+--------------------------
+
+1.5.5 is a minor release of dav1d, focused on optimizations and maintenance:
+ - x86: optimize cdef (SSSE3), cdef direction search (AVX-512), loopfilter
+   (SSE/AVX2), warp_affine, load_tmvs and high bitdepth idct64 (SSE4),
+   ipred_h and ipred_smooth_v/h (SSSE3), Wiener and SGR loop restoration
+   (SSE/AVX2), and high bitdepth pal_pred (AVX2)
+ - AArch64: optimize CDEF filters and direction search for 8 and 16bpc,
+   emu_edge for 8 and 16bpc, and ipred_filter for 8bpc; always use PIC movrel,
+   and simplify assembly with register type aliases
+ - RISC-V: implement cdef direction search for VLEN 128 and 256+
+ - refmvs: collapse runs of identical temporal MVs, and optimize save_tmvs
+ - Optimize palette decoding, and split the loopfilter level cache into
+   separate luma and chroma planes
+ - Optimize film grain by keeping working pointers to the line buffers and
+   reordering the overlap loops
+ - Move loop-invariant computations out of hot loops (decode_b, lf_apply)
+ - Revert a cdef loop-invariant change from 1.5.4 that regressed performance
+   with GCC 13-16
+ - x86: fix an out-of-bounds read in high bitdepth SGR AVX-512 assembly
+ - Fix an assertion failure or memory leak when ITU-T T.35 metadata
+   allocation fails
+ - Fix error handling of tile state reallocation failures
+ - Fix error reporting when frame task creation fails
+ - refmvs: fix the reference index upper bound in an assertion
+ - RISC-V: fix SIGSEGV in generate_grain_y
+ - Fix building with newer versions of MSVC
+ - CLI: fix memory and file leaks in error paths, fix out-of-bounds reads
+   when probing Annex B and Section 5 streams, and reject --sizelimit
+   dimensions that overflow
+
+
+Changes for 1.5.4 'Sonic':
+--------------------------
+
+1.5.4 is a minor release of dav1d, focused on optimizations and maintenance:
+ - Support for OS/2, including API exports and assembly
+ - Switch to external checkasm
+ - Add Armv9.3-A GCS (Guarded Control Stack) support
+ - AArch64: optimize ipred_v, ipred_h and ipred_smooth_* 8bpc functions, and
+   reduce .text size
+ - ARM32: optimize prep_neon
+ - RISC-V: ipred_(dc, h, v, pal) optimizations for 8 and 16bpc,
+   generate_grain_y for 8bpc, and optimizations (prep/put_8tap, 6-tap and copy paths)
+ - Portability improvements for non-POSIX systems (signal() fallback)
+ - Schedule tile tasks for all passes at once, improving threading
+ - Precompute the quantization matrix tables at build time
+ - Move loop-invariant computations out of hot loops
+
+
 Changes for 1.5.3 'Sonic':
 --------------------------
 

@@ -1,2 +1,2 @@
 /* auto-generated, do not edit */
-#define DAV1D_VERSION "1718ff9aded99f0a89f5c7940d6afb8948301e33"
+#define DAV1D_VERSION "fea5342874fecce9020b0580073962b1e4999b15"

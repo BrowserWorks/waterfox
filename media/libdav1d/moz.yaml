@@ -20,11 +20,11 @@ origin:
 
   # Human-readable identifier for this version/release
   # Generally "version NNN", "tag SSS", "bookmark SSS"
-  release: 1718ff9aded99f0a89f5c7940d6afb8948301e33 (2026-05-15T15:40:14.000+00:00).
+  release: fea5342874fecce9020b0580073962b1e4999b15 (2026-12-22T21:36:55.000+01:00).
 
   # Revision to pull in
   # Must be a long or short commit SHA (long preferred)
-  revision: 1718ff9aded99f0a89f5c7940d6afb8948301e33
+  revision: fea5342874fecce9020b0580073962b1e4999b15
 
   # The package's license, where possible using the mnemonic from
   # https://spdx.org/licenses/
@@ -57,9 +57,6 @@ vendoring:
 
   generated:
     - '{yaml_dir}/vcs_version.h'
-
-  patches:
-    - reset_n_ts_on_frame_init_failure.patch
 
   update-actions:
     - action: copy-file
